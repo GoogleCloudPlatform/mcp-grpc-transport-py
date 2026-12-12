@@ -106,7 +106,98 @@ def _empty_response_common() -> mcp_messages_pb2.ResponseFields:
     return mcp_messages_pb2.ResponseFields()
 
 
+# ============================== Shared field helpers ==============================
+
+def _set_metadata(proto: Any, d: dict[str, Any]) -> None:
+    """Copy `_meta` from an SDK dict to the `metadata` field of `proto`, when present."""
+    meta = d.get("_meta")
+    if meta is not None:
+        proto.metadata.CopyFrom(dict_to_struct(meta))
+
+
+def _read_metadata(proto: Any, out: dict[str, Any]) -> None:
+    """Copy the `metadata` field of `proto` to `_meta` in an SDK dict, when present."""
+    if proto.HasField("metadata"):
+        out["_meta"] = struct_to_dict(proto.metadata)
+
+
+_THEME_TO_PROTO: dict[str, mcp_messages_pb2.Icon.Theme] = {
+    "light": mcp_messages_pb2.Icon.THEME_LIGHT,
+    "dark": mcp_messages_pb2.Icon.THEME_DARK,
+}
+_THEME_FROM_PROTO: dict[int, str] = {value: key for key, value in _THEME_TO_PROTO.items()}
+
+
+def _icon_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.Icon:
+    proto = mcp_messages_pb2.Icon(
+        src=d.get("src", ""),
+        mime_type=d.get("mimeType") or "",
+        sizes=d.get("sizes") or [],
+    )
+    theme = d.get("theme")
+    if theme is not None:
+        try:
+            proto.theme = _THEME_TO_PROTO[theme]
+        except KeyError:
+            raise ValueError(f"Unsupported icon theme: {theme!r}") from None
+    return proto
+
+
+def _icon_proto_to_dict(proto: mcp_messages_pb2.Icon) -> dict[str, Any]:
+    out: dict[str, Any] = {"src": proto.src}
+    if proto.mime_type:
+        out["mimeType"] = proto.mime_type
+    if proto.sizes:
+        out["sizes"] = list(proto.sizes)
+    theme = _THEME_FROM_PROTO.get(proto.theme)
+    if theme is not None:
+        out["theme"] = theme
+    return out
+
+
+def _set_icons(proto: Any, d: dict[str, Any]) -> None:
+    proto.icons.extend(_icon_dict_to_proto(icon) for icon in d.get("icons") or [])
+
+
+def _read_icons(proto: Any, out: dict[str, Any]) -> None:
+    if proto.icons:
+        out["icons"] = [_icon_proto_to_dict(icon) for icon in proto.icons]
+
+
 # ============================== Tools ==============================
+
+def _hint(d: dict[str, Any], key: str, default: bool) -> bool:
+    value = d.get(key)
+    return default if value is None else bool(value)
+
+
+def _tool_annotations_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.ToolAnnotations:
+    """Convert SDK tool annotations to proto.
+
+    The hint fields are proto bools without presence. An absent hint is
+    written as its MCP specification default, so the reader can report all
+    four hints explicitly and the meaning stays the same.
+    """
+    return mcp_messages_pb2.ToolAnnotations(
+        title=d.get("title") or "",
+        read_only_hint=_hint(d, "readOnlyHint", False),
+        destructive_hint=_hint(d, "destructiveHint", True),
+        idempotent_hint=_hint(d, "idempotentHint", False),
+        open_world_hint=_hint(d, "openWorldHint", True),
+    )
+
+
+def _tool_annotations_proto_to_dict(proto: mcp_messages_pb2.ToolAnnotations) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "readOnlyHint": proto.read_only_hint,
+        "destructiveHint": proto.destructive_hint,
+        "idempotentHint": proto.idempotent_hint,
+        "openWorldHint": proto.open_world_hint,
+    }
+    if proto.title:
+        out["title"] = proto.title
+    return out
+
 
 def _tool_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.Tool:
     proto = mcp_messages_pb2.Tool(
@@ -118,6 +209,11 @@ def _tool_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.Tool:
     output_schema = d.get("outputSchema")
     if output_schema is not None:
         proto.output_schema.CopyFrom(dict_to_struct(output_schema))
+    annotations = d.get("annotations")
+    if annotations is not None:
+        proto.annotations.CopyFrom(_tool_annotations_dict_to_proto(annotations))
+    _set_icons(proto, d)
+    _set_metadata(proto, d)
     return proto
 
 
@@ -132,6 +228,10 @@ def _tool_proto_to_dict(proto: mcp_messages_pb2.Tool) -> dict[str, Any]:
         d["description"] = proto.description
     if proto.HasField("output_schema"):
         d["outputSchema"] = struct_to_dict(proto.output_schema)
+    if proto.HasField("annotations"):
+        d["annotations"] = _tool_annotations_proto_to_dict(proto.annotations)
+    _read_icons(proto, d)
+    _read_metadata(proto, d)
     return d
 
 
