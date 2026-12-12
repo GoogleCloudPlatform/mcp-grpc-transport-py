@@ -23,7 +23,8 @@ Implements the V2 SDK's `Dispatcher` protocol. It maps MCP client session comman
 
 ### 2. `convert.py` (Translation Layer)
 Performs pure model mapping:
-*   Translates V2 Python SDK snake_case models (e.g. `Tool`, `Resource`) into generated Protobuf equivalents.
+*   Translates SDK wire dictionaries (camelCase keys, e.g. `inputSchema`) into generated Protobuf messages, and back.
+*   The method table in `methods.py` selects the converters and the RPC for each MCP method.
 *   Decodes/encodes binary assets (e.g. converting image/audio bytes back and forth from base64 strings used on the JSON wire format).
 
 ## Architectural Design Choices
@@ -31,7 +32,7 @@ Performs pure model mapping:
 ### 1. No Initialize Handshake
 The gRPC wire-level protobuf schema has no `Initialize` RPC and the transport intentionally does **not** perform any MCP-level handshake — no capability negotiation, no protocol-version exchange, no `serverInfo`. Callers must not invoke `session.initialize()` on a session bound to this dispatcher; doing so raises `METHOD_NOT_FOUND`. `ClientSession`'s other methods fall back to a default protocol version when init has not run, so list/read/call methods work as expected without it.
 
-The server-side runs the SDK's `ServerRunner` with `stateless=True` for the same reason.
+For the same reason, the server serves each RPC with the SDK function `serve_one` and a new `Connection`.
 
 ### 2. No Backchannel Support
 Unary gRPC is strictly unidirectional. `GRPCClientDispatcher` does not support:
