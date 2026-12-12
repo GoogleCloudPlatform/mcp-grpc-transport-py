@@ -109,10 +109,28 @@ _RESULT_TYPE_TO_PROTO: dict[str, mcp_messages_pb2.ResultType] = {
 _RESULT_TYPE_FROM_PROTO: dict[int, str] = {value: key for key, value in _RESULT_TYPE_TO_PROTO.items()}
 
 
-def set_result_envelope(response: Any, result: dict[str, Any]) -> None:
-    """Copy the envelope keys of an SDK result dict to `response.common`.
+_CACHE_SCOPE_TO_PROTO: dict[str, mcp_messages_pb2.CacheScope] = {
+    "public": mcp_messages_pb2.CACHE_SCOPE_PUBLIC,
+    "private": mcp_messages_pb2.CACHE_SCOPE_PRIVATE,
+}
+_CACHE_SCOPE_FROM_PROTO: dict[int, str] = {value: key for key, value in _CACHE_SCOPE_TO_PROTO.items()}
 
-    The envelope keys are the same for every method: `_meta` and `resultType`.
+# The cache hints that a response without a `ttl` reads as: do not cache.
+_NO_CACHE_TTL_MS = 0
+_NO_CACHE_SCOPE = "private"
+
+
+def _has_cache_hints(response: Any) -> bool:
+    """Whether the response type has the `ttl` and `cache_scope` fields."""
+    return "ttl" in response.DESCRIPTOR.fields_by_name
+
+
+def set_result_envelope(response: Any, result: dict[str, Any]) -> None:
+    """Copy the envelope keys of an SDK result dict to the response message.
+
+    The envelope keys do not depend on the method: `_meta` and `resultType`
+    for every result, plus `ttlMs` and `cacheScope` for the responses that
+    have the `ttl` and `cache_scope` fields.
     """
     meta = result.get("_meta")
     if meta is not None:
@@ -124,15 +142,35 @@ def set_result_envelope(response: Any, result: dict[str, Any]) -> None:
         except KeyError:
             raise ValueError(f"Unsupported result type: {result_type!r}") from None
 
+    if _has_cache_hints(response):
+        ttl_ms = result.get("ttlMs")
+        if ttl_ms is not None:
+            response.ttl.FromMilliseconds(int(ttl_ms))
+        cache_scope = result.get("cacheScope")
+        if cache_scope is not None:
+            try:
+                response.cache_scope = _CACHE_SCOPE_TO_PROTO[cache_scope]
+            except KeyError:
+                raise ValueError(f"Unsupported cache scope: {cache_scope!r}") from None
+
 
 def read_result_envelope(response: Any, out: dict[str, Any]) -> None:
-    """Copy `response.common` to the envelope keys of an SDK result dict."""
+    """Copy the envelope fields of the response message to an SDK result dict.
+
+    A response that has the cache fields always gives `ttlMs` and
+    `cacheScope`, because the 2026-07-28 protocol requires both. A response
+    without a `ttl` reads as "do not cache".
+    """
     common = response.common
     if common.HasField("metadata"):
         out["_meta"] = struct_to_dict(common.metadata)
     result_type = _RESULT_TYPE_FROM_PROTO.get(common.result_type)
     if result_type is not None:
         out["resultType"] = result_type
+
+    if _has_cache_hints(response):
+        out["ttlMs"] = response.ttl.ToMilliseconds() if response.HasField("ttl") else _NO_CACHE_TTL_MS
+        out["cacheScope"] = _CACHE_SCOPE_FROM_PROTO.get(response.cache_scope, _NO_CACHE_SCOPE)
 
 
 # ============================== Shared field helpers ==============================
