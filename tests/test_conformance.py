@@ -102,9 +102,9 @@ class DispatcherConformanceTest(absltest.TestCase, IsolatedAsyncioTestCase):
         self.assertEqual(cm.exception.error.code, mcp_types.INVALID_PARAMS)
         self.assertIn("bad params", cm.exception.message)
 
-    async def test_send_raw_request_generic_error(self):
+    async def test_send_raw_request_generic_error_keeps_internal_text_on_the_server(self):
         async def on_request(ctx, method, params):
-            raise ValueError("crash")
+            raise ValueError("secret-internal-detail")
 
         async def on_notify(ctx, m, p):
             pass
@@ -113,11 +113,12 @@ class DispatcherConformanceTest(absltest.TestCase, IsolatedAsyncioTestCase):
             self.client_dispatcher, self.server_dispatcher,
             server_on_request=on_request, server_on_notify=on_notify,
         ):
-            with self.assertRaises(MCPError) as cm:
+            with self.assertRaises(MCPError) as cm, self.assertLogs("mcp_grpc_transport.server", "ERROR") as logs:
                 await self.client_dispatcher.send_raw_request("tools/list", {})
 
         self.assertEqual(cm.exception.error.code, mcp_types.INTERNAL_ERROR)
-        self.assertIn("crash", cm.exception.message)
+        self.assertNotIn("secret-internal-detail", cm.exception.message)
+        self.assertIn("secret-internal-detail", "\n".join(logs.output))
 
     async def test_server_to_client_request_raises_no_backchannel(self):
         async def on_request(ctx, method, params):
