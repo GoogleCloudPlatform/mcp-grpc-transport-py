@@ -1,0 +1,74 @@
+# Golden message of the gRPC binding. The MCP form is in tests/test_golden.py.
+# The rules are in docs/binding.md.
+common {
+  metadata {
+    fields {
+      key: "io.modelcontextprotocol/clientCapabilities"
+      value {
+        struct_value {
+          fields {
+            key: "elicitation"
+            value {
+              struct_value {
+                fields {
+                  key: "form"
+                  value {
+                    struct_value {
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    fields {
+      key: "io.modelcontextprotocol/protocolVersion"
+      value {
+        string_value: "2026-07-28"
+      }
+    }
+  }
+  input_responses {
+    key: "confirm"
+    value {
+      elicit_result {
+        type: TYPE_ACCEPT
+        content {
+          fields {
+            key: "confirmed"
+            value {
+              bool_value: true
+            }
+          }
+        }
+      }
+    }
+  }
+  request_state: "state-1"
+}
+request {
+  name: "book_table"
+  arguments {
+    fields {
+      key: "guests"
+      value {
+        number_value: 4.0
+      }
+    }
+    fields {
+      key: "tags"
+      value {
+        list_value {
+          values {
+            string_value: "window"
+          }
+          values {
+            string_value: "quiet"
+          }
+        }
+      }
+    }
+  }
+}

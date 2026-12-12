@@ -1,0 +1,45 @@
+# Golden message of the gRPC binding. The MCP form is in tests/test_golden.py.
+# The rules are in docs/binding.md.
+common {
+  metadata {
+    fields {
+      key: "io.modelcontextprotocol/serverInfo"
+      value {
+        struct_value {
+          fields {
+            key: "name"
+            value {
+              string_value: "restaurant"
+            }
+          }
+          fields {
+            key: "version"
+            value {
+              string_value: "1.0.0"
+            }
+          }
+        }
+      }
+    }
+  }
+  result_type: RESULT_TYPE_COMPLETE
+}
+content {
+  text {
+    text: "Table booked"
+  }
+}
+content {
+  image {
+    data: "aGVsbG8="
+    mime_type: "image/png"
+  }
+}
+structured_content {
+  fields {
+    key: "table"
+    value {
+      number_value: 12.0
+    }
+  }
+}
