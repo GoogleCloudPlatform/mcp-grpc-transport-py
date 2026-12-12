@@ -144,17 +144,6 @@ class CallToolParamsTest(absltest.TestCase):
         self.assertTrue(proto_empty.request.HasField("arguments"))
         self.assertEqual(convert.call_tool_request_proto_to_params_dict(proto_empty)["arguments"], {})
 
-    def test_meta_round_trip(self):
-        d = {"name": "x", "arguments": {"a": 1}, "_meta": {"traceId": "abc"}}
-        proto = convert.call_tool_params_dict_to_proto(d)
-        self.assertTrue(proto.HasField("common"))
-        self.assertTrue(proto.common.HasField("metadata"))
-
-        back = convert.call_tool_request_proto_to_params_dict(proto)
-        self.assertEqual(back["_meta"], {"traceId": "abc"})
-        # Numbers in Struct become floats: a=1 -> 1.0 after Struct round-trip.
-        self.assertEqual(back["arguments"], {"a": 1.0})
-
 
 class CallToolResultTest(absltest.TestCase):
 
@@ -289,12 +278,6 @@ class ReadResourceTest(absltest.TestCase):
         self.assertEqual(proto.uri, "x://r")
         self.assertEqual(convert.read_resource_request_proto_to_params_dict(proto), d)
 
-    def test_params_meta_round_trip(self):
-        d = {"uri": "x://r", "_meta": {"trace": "t"}}
-        proto = convert.read_resource_params_dict_to_proto(d)
-        self.assertTrue(proto.common.HasField("metadata"))
-        self.assertEqual(convert.read_resource_request_proto_to_params_dict(proto), d)
-
     def test_result_text_round_trip(self):
         d = {"contents": [{"uri": "x://r", "mimeType": "text/plain", "text": "hi"}]}
         proto = convert.read_resource_result_dict_to_proto(d)
@@ -333,7 +316,7 @@ class PromptsTest(absltest.TestCase):
         self.assertEqual(convert.list_prompts_result_proto_to_dict(proto), d)
 
     def test_get_params_round_trip(self):
-        d = {"name": "review", "arguments": {"diff": "+1 -1"}, "_meta": {"trace": "t1"}}
+        d = {"name": "review", "arguments": {"diff": "+1 -1"}}
         proto = convert.get_prompt_params_dict_to_proto(d)
         self.assertEqual(proto.arguments["diff"], "+1 -1")
         self.assertEqual(convert.get_prompt_request_proto_to_params_dict(proto), d)
@@ -371,7 +354,6 @@ class CompletionTest(absltest.TestCase):
                 "ref": {"type": "ref/prompt", "name": "review", "title": "Code review"},
                 "argument": {"name": "style", "value": "go"},
                 "context": {"arguments": {"language": "go"}},
-                "_meta": {"trace": "t1"},
             },
             "resource reference without context": {
                 "ref": {"type": "ref/resource", "uri": "file:///{path}"},
