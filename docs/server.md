@@ -18,7 +18,9 @@ The top-level orchestrator that manages the lifecycle of the gRPC server and the
 
 *   **Managed Mode:** Creates and manages its own internal `grpc.aio.Server` instance, binding to the provided `address`.
 *   **Unmanaged Mode:** Accepts an externally created `grpc.aio.Server` (via `server=` argument) and only manages the SDK runner loop. Useful for embedding MCP into an existing gRPC application.
-*   **Context Manager Interface:** Implements `__aenter__` and `__aexit__` to cleanly orchestrate the startup and teardown of the server and task groups, ensuring clean cancellation of active runners on exit.
+*   **Context Manager Interface:** Implements `__aenter__` and `__aexit__`, which call `start()` and `stop()`.
+*   **Lifecycle:** `start()` holds the server lifespan open in its own task. If a part of the start fails, `start()` stops the parts that already started. `stop()` refuses new requests, waits up to the grace period for the requests in progress, and then closes the lifespan. An instance starts one time.
+*   **Interceptors:** In managed mode, the `interceptors` argument adds `grpc.aio.ServerInterceptor` objects to the gRPC server.
 
 ### 2. `McpServicer` (`mcp_pb2_grpc.McpServicer`)
 The low-level gRPC servicer implementation. It maps incoming Protobuf RPC calls (e.g. `ListTools`, `CallTool`) into the transport dispatcher's `_on_request` or `_on_notify` callbacks.

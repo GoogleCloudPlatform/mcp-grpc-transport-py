@@ -1,8 +1,7 @@
 """Server-side gRPC transport for MCP."""
 
 import asyncio
-from collections.abc import Callable, Mapping
-from contextlib import AsyncExitStack
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 import logging
 from typing import Any, TypeVar
@@ -181,10 +180,21 @@ class McpServicer(mcp_pb2_grpc.McpServicer):
     def __init__(self):
         self._on_request: OnRequest | None = None
         self._on_notify: OnNotify | None = None
+        self._in_progress = 0
+        # Set when the last request in progress ends; None while no request is in progress.
+        self._idle: anyio.Event | None = None
 
     def set_handlers(self, on_request: OnRequest | None, on_notify: OnNotify | None) -> None:
         self._on_request = on_request
         self._on_notify = on_notify
+
+    async def wait_idle(self, grace: float | None) -> None:
+        """Wait until no request is in progress, for `grace` seconds at most. None does not wait."""
+        idle = self._idle
+        if idle is None or grace is None:
+            return
+        with anyio.move_on_after(grace):
+            await idle.wait()
 
     async def _handle_rpc(
         self,
@@ -199,6 +209,9 @@ class McpServicer(mcp_pb2_grpc.McpServicer):
             await context.abort(grpc.StatusCode.UNAVAILABLE, "Server not ready")
 
         dctx = GRPCDispatchContext(GrpcTransportContext.from_servicer_context(context))
+        if self._idle is None:
+            self._idle = anyio.Event()
+        self._in_progress += 1
         try:
             result_dict = await on_request(dctx, binding.method, binding.request_to_params(request))
             return binding.result_to_response(result_dict)
@@ -212,6 +225,11 @@ class McpServicer(mcp_pb2_grpc.McpServicer):
             mcp_err = errors.exception_to_mcp_error(e)
             grpc_code, message, metadata = errors.mcp_error_to_grpc_status(mcp_err)
             await context.abort(grpc_code, message, metadata)
+        finally:
+            self._in_progress -= 1
+            if self._in_progress == 0:
+                self._idle.set()
+                self._idle = None
 
     async def ListTools(
         self,
@@ -318,15 +336,30 @@ class GRPCServerDispatcher(Dispatcher[TransportContext]):
         raise NoBackChannelError(method)
 
 
+class _ReadySignal:
+    """`TaskStatus` for `Dispatcher.run()` that completes a future when the dispatcher is ready."""
+
+    def __init__(self, ready: "asyncio.Future[None]"):
+        self._ready = ready
+
+    def started(self, value: None = None) -> None:
+        if not self._ready.done():
+            self._ready.set_result(None)
+
+
 class McpGrpcServer:
     """Orchestrator for MCP gRPC server.
 
     Operates in two modes:
 
-    * **Managed** — provide `address` (and optionally `credentials` / `options`);
-      the orchestrator constructs and owns the underlying `grpc.aio.Server`.
+    * **Managed** — provide `address` (and optionally `credentials`, `options`,
+      and `interceptors`); the orchestrator constructs and owns the underlying
+      `grpc.aio.Server`.
     * **Unmanaged** — provide a pre-built `server`; the orchestrator only owns
       the runner loop and leaves the gRPC server lifecycle to the caller.
+
+    An instance starts one time. After `stop()`, or after a `start()` that
+    failed, create a new instance.
     """
 
     def __init__(
@@ -337,6 +370,7 @@ class McpGrpcServer:
         *,
         credentials: grpc.ServerCredentials | None = None,
         options: list[tuple[str, int | str]] | None = None,
+        interceptors: Sequence[grpc.aio.ServerInterceptor] | None = None,
     ):
         self.mcp_server = _lowlevel_server(mcp_server)
         self.address = address
@@ -348,17 +382,32 @@ class McpGrpcServer:
         else:
             if address is None:
                 raise ValueError("address is required in managed mode")
-            self.grpc_server = grpc.aio.server(options=options)
+            self.grpc_server = grpc.aio.server(options=options, interceptors=interceptors)
 
         self.servicer = McpServicer()
         mcp_pb2_grpc.add_McpServicer_to_server(self.servicer, self.grpc_server)
 
         self.dispatcher = GRPCServerDispatcher(self.servicer)
-        self._exit_stack = AsyncExitStack()
-        self._tg: anyio.abc.TaskGroup | None = None
+        self._runner: asyncio.Task[None] | None = None
+        self._started = False
+        self._stopped = False
 
     async def start(self) -> None:
-        """Start the gRPC server (if managed) and the MCP runner."""
+        """Start the gRPC server (if managed) and the MCP runner.
+
+        If a part of the start fails, the parts that already started are
+        stopped again before the exception propagates.
+        """
+        if self._started or self._stopped:
+            raise RuntimeError("McpGrpcServer starts one time; create a new instance")
+        self._started = True
+        try:
+            await self._start()
+        except BaseException:
+            await self.stop(grace=None)
+            raise
+
+    async def _start(self) -> None:
         # Bring the gRPC server up first so the wire is ready before we
         # register handlers. In managed mode we own the listening socket;
         # in unmanaged mode the caller is expected to have started it.
@@ -371,33 +420,59 @@ class McpGrpcServer:
                 self.grpc_server.add_insecure_port(self.address)
             await self.grpc_server.start()
 
-        lifespan_context = await self._exit_stack.enter_async_context(
-            self.mcp_server.lifespan(self.mcp_server)
-        )
+        ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._runner = asyncio.create_task(self._run(ready))
+        await ready
 
-        on_request = grpc_on_request(self.mcp_server, lifespan_context)
+    async def _run(self, ready: "asyncio.Future[None]") -> None:
+        """Hold the server lifespan open and serve requests until `stop()`.
+
+        This runs in its own task, so the lifespan is entered and left in one
+        task. `start()` and `stop()` can then be called from different tasks
+        and from inside other task groups.
+        """
 
         async def on_notify(
             dctx: DispatchContext[TransportContext], method: str, params: Mapping[str, Any] | None
         ) -> None:
             raise NoBackChannelError(method)
 
-        self._tg = anyio.create_task_group()
-        await self._exit_stack.enter_async_context(self._tg)
-        await self._tg.start(self.dispatcher.run, on_request, on_notify)
+        try:
+            async with self.mcp_server.lifespan(self.mcp_server) as lifespan_state:
+                on_request = grpc_on_request(self.mcp_server, lifespan_state)
+                await self.dispatcher.run(on_request, on_notify, task_status=_ReadySignal(ready))
+        except BaseException as error:
+            if ready.done():
+                raise
+            # The lifespan did not start: report the failure to `start()`.
+            ready.set_exception(error)
 
     async def stop(self, grace: float | None = DEFAULT_STOP_GRACE_SECONDS) -> None:
         """Stop the MCP runner and (if managed) the gRPC server.
+
+        Requests in progress get `grace` seconds to finish before the server
+        lifespan closes. New requests are refused during that time. A call
+        before `start()`, or a second call, does nothing.
 
         Args:
             grace: Seconds to allow in-flight RPCs to complete before forcing
                 shutdown. Defaults to DEFAULT_STOP_GRACE_SECONDS; pass None to
                 terminate immediately.
         """
+        if not self._started or self._stopped:
+            return
+        self._stopped = True
         if not self.external_server:
+            # Refuses new RPCs and waits for the RPCs in progress.
             await self.grpc_server.stop(grace)
+        else:
+            # The caller owns the gRPC server, so refuse new requests here and
+            # wait for the requests in progress before the lifespan closes.
+            self.servicer.set_handlers(None, None)
+            await self.servicer.wait_idle(grace)
         self.dispatcher.close()
-        await self._exit_stack.aclose()
+        if self._runner is not None:
+            await self._runner
 
     async def wait_for_termination(self) -> None:
         """Wait for the gRPC server to terminate."""
