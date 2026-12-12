@@ -19,7 +19,7 @@ from mcp.shared.inbound import InboundLadderRejection, classify_inbound_request
 from mcp.shared.message import ServerMessageMetadata
 from mcp.shared.transport_context import TransportContext
 from mcp.types import RequestId
-from mcp_grpc_transport_proto import mcp_messages_pb2, mcp_pb2_grpc
+from mcp_grpc_transport_proto import mcp_messages_pb2, mcp_pb2, mcp_pb2_grpc
 
 from mcp_grpc_transport import errors, methods
 
@@ -336,6 +336,58 @@ class GRPCServerDispatcher(Dispatcher[TransportContext]):
         raise NoBackChannelError(method)
 
 
+# Full name of the MCP service, for example for health checks.
+MCP_SERVICE_NAME: str = mcp_pb2.DESCRIPTOR.services_by_name["Mcp"].full_name
+
+
+class _HealthService:
+    """The standard gRPC health service, with one status for the whole server and for the MCP service."""
+
+    def __init__(self, servicer: Any, serving: Any, not_serving: Any):
+        self._servicer = servicer
+        self._serving = serving
+        self._not_serving = not_serving
+
+    async def set_serving(self, serving: bool) -> None:
+        status = self._serving if serving else self._not_serving
+        # The empty name is the conventional name for the health of the whole server.
+        for service in ("", MCP_SERVICE_NAME):
+            await self._servicer.set(service, status)
+
+
+def _add_health_service(server: grpc.aio.Server) -> _HealthService:
+    # The import is here because the package is an optional dependency.
+    try:
+        from grpc_health.v1 import health, health_pb2, health_pb2_grpc
+    except ImportError as error:
+        raise ImportError("enable_health needs the 'health' extra: install mcp-grpc-transport[health]") from error
+
+    # The type stubs of grpc_health do not declare the `aio` module, so read it by name.
+    health_aio: Any = getattr(health, "aio")  # noqa: B009
+    servicer = health_aio.HealthServicer()
+    health_pb2_grpc.add_HealthServicer_to_server(servicer, server)
+    return _HealthService(
+        servicer,
+        health_pb2.HealthCheckResponse.SERVING,
+        health_pb2.HealthCheckResponse.NOT_SERVING,
+    )
+
+
+def _add_reflection_service(server: grpc.aio.Server, *, with_health: bool) -> None:
+    # The import is here because the package is an optional dependency.
+    try:
+        from grpc_reflection.v1alpha import reflection
+    except ImportError as error:
+        raise ImportError(
+            "enable_reflection needs the 'reflection' extra: install mcp-grpc-transport[reflection]"
+        ) from error
+
+    service_names = [MCP_SERVICE_NAME, reflection.SERVICE_NAME]
+    if with_health:
+        service_names.append("grpc.health.v1.Health")
+    reflection.enable_server_reflection(service_names, server)
+
+
 class _ReadySignal:
     """`TaskStatus` for `Dispatcher.run()` that completes a future when the dispatcher is ready."""
 
@@ -371,7 +423,26 @@ class McpGrpcServer:
         credentials: grpc.ServerCredentials | None = None,
         options: list[tuple[str, int | str]] | None = None,
         interceptors: Sequence[grpc.aio.ServerInterceptor] | None = None,
+        enable_health: bool = False,
+        enable_reflection: bool = False,
     ):
+        """Initialize the orchestrator.
+
+        Args:
+            mcp_server: The SDK server that handles the requests.
+            address: Listening address in managed mode, for example "[::]:50051".
+            server: An existing `grpc.aio.Server` for unmanaged mode. Construct
+                this object before the gRPC server starts, because it adds
+                services to the server.
+            credentials: Server credentials for a secure port (managed mode).
+            options: gRPC server options (managed mode).
+            interceptors: gRPC server interceptors (managed mode).
+            enable_health: Register the standard gRPC health service. It
+                reports SERVING between `start()` and `stop()`. Needs the
+                `health` extra.
+            enable_reflection: Register the gRPC server reflection service.
+                Needs the `reflection` extra.
+        """
         self.mcp_server = _lowlevel_server(mcp_server)
         self.address = address
         self.credentials = credentials
@@ -386,6 +457,10 @@ class McpGrpcServer:
 
         self.servicer = McpServicer()
         mcp_pb2_grpc.add_McpServicer_to_server(self.servicer, self.grpc_server)
+
+        self._health = _add_health_service(self.grpc_server) if enable_health else None
+        if enable_reflection:
+            _add_reflection_service(self.grpc_server, with_health=enable_health)
 
         self.dispatcher = GRPCServerDispatcher(self.servicer)
         self._runner: asyncio.Task[None] | None = None
@@ -423,6 +498,8 @@ class McpGrpcServer:
         ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self._runner = asyncio.create_task(self._run(ready))
         await ready
+        if self._health is not None:
+            await self._health.set_serving(True)
 
     async def _run(self, ready: "asyncio.Future[None]") -> None:
         """Hold the server lifespan open and serve requests until `stop()`.
@@ -462,6 +539,8 @@ class McpGrpcServer:
         if not self._started or self._stopped:
             return
         self._stopped = True
+        if self._health is not None:
+            await self._health.set_serving(False)
         if not self.external_server:
             # Refuses new RPCs and waits for the RPCs in progress.
             await self.grpc_server.stop(grace)
