@@ -29,10 +29,18 @@ Performs pure model mapping:
 
 ## Architectural Design Choices
 
-### 1. No Initialize Handshake
-The gRPC wire-level protobuf schema has no `Initialize` RPC and the transport intentionally does **not** perform any MCP-level handshake — no capability negotiation, no protocol-version exchange, no `serverInfo`. Callers must not invoke `session.initialize()` on a session bound to this dispatcher; doing so raises `METHOD_NOT_FOUND`. `ClientSession`'s other methods fall back to a default protocol version when init has not run, so list/read/call methods work as expected without it.
+### 1. No Initialize Handshake and No Discovery
+The gRPC service has no RPC for `initialize` and no RPC for `server/discover`. The client does not negotiate with the server. `session.initialize()` and `session.discover()` raise `METHOD_NOT_FOUND`.
 
-For the same reason, the server serves each RPC with the SDK function `serve_one` and a new `Connection`.
+`grpc_client_session()` opens the `ClientSession` and calls `adopt_modern_protocol()`. That function gives the session a configured `DiscoverResult` for MCP protocol version `2026-07-28`. After that, each request carries these values in `_meta`:
+
+*   The protocol version.
+*   The client information.
+*   The client capabilities.
+
+The server capabilities in `session.server_capabilities` come from the `server_capabilities` argument. They do not come from the server. The default is the set of capabilities that the gRPC service can carry: tools, resources, prompts, and completions.
+
+On the server, each RPC is one request with its own `Connection`. The server serves it with the SDK function `serve_one`.
 
 ### 2. No Backchannel Support
 Unary gRPC is strictly unidirectional. `GRPCClientDispatcher` does not support:
