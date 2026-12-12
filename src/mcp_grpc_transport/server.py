@@ -220,6 +220,15 @@ class McpServicer(mcp_pb2_grpc.McpServicer):
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Missing prompt name")
         return await self._handle_rpc(methods.GET_PROMPT, request, context)
 
+    async def Complete(
+        self,
+        request: mcp_messages_pb2.CompletionRequest,
+        context: grpc.aio.ServicerContext,
+    ) -> mcp_messages_pb2.CompletionResponse:
+        if not request.HasField("resource_reference") and not request.HasField("prompt_reference"):
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Missing completion reference")
+        return await self._handle_rpc(methods.COMPLETE, request, context)
+
 
 class GRPCServerDispatcher(Dispatcher[TransportContext]):
     """Server-side gRPC dispatcher."""

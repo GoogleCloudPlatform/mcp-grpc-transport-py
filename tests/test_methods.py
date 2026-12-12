@@ -9,16 +9,15 @@ from mcp_grpc_transport.server import McpServicer
 
 class MethodTableTest(absltest.TestCase):
 
-    def test_each_binding_names_an_rpc_that_the_servicer_implements(self):
-        """A typo in a binding, or a missing servicer method, fails here and not at call time."""
+    def test_table_binds_every_rpc_of_the_service_and_the_servicer_implements_it(self):
+        """A typo in a binding, an unbound RPC, or a missing servicer method fails here and not at call time."""
         service = mcp_pb2.DESCRIPTOR.services_by_name["Mcp"]
         service_rpcs = {rpc.name for rpc in service.methods}
 
-        for binding in methods.BINDINGS:
-            with self.subTest(method=binding.method):
-                self.assertIn(binding.rpc, service_rpcs)
-                self.assertIn(binding.rpc, vars(McpServicer))
-
+        self.assertEqual({binding.rpc for binding in methods.BINDINGS}, service_rpcs)
+        for rpc in service_rpcs:
+            with self.subTest(rpc=rpc):
+                self.assertIn(rpc, vars(McpServicer))
 
 if __name__ == "__main__":
     absltest.main()
