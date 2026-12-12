@@ -11,10 +11,15 @@ import logging
 import grpc
 from mcp import types as mcp_types
 from mcp.shared.exceptions import MCPError
+from pydantic import ValidationError
 
 logger = logging.getLogger(__name__)
 
 MCP_CODE_METADATA_KEY = "mcp-error-code"
+
+# Messages for errors whose original text must stay on the server.
+INTERNAL_ERROR_MESSAGE = "Internal server error"
+INVALID_PARAMS_MESSAGE = "Invalid request parameters"
 
 MCP_TO_GRPC_CODE_MAP: dict[int, grpc.StatusCode] = {
     mcp_types.PARSE_ERROR: grpc.StatusCode.INVALID_ARGUMENT,
@@ -86,19 +91,19 @@ def grpc_error_to_mcp_error(
     return MCPError(code=mcp_code, message=message)
 
 
-def exception_to_mcp_error(
-    error: Exception,
-    error_msg_prefix: str = "",
-) -> MCPError:
-    """Converts a generic exception (including AioRpcError) to an MCPError."""
+def exception_to_mcp_error(error: Exception) -> MCPError:
+    """Converts an exception from the server handler chain to the MCPError for the wire.
+
+    Only an `MCPError` carries text that is meant for the client. A pydantic
+    `ValidationError` becomes INVALID_PARAMS without the pydantic text, and
+    every other exception becomes a generic INTERNAL_ERROR, so that internal
+    details of the server do not reach the client. The caller logs the
+    original exception.
+    """
     if isinstance(error, MCPError):
         return error
 
-    if isinstance(error, grpc.aio.AioRpcError):
-        return grpc_error_to_mcp_error(error, error_msg_prefix)
+    if isinstance(error, ValidationError):
+        return MCPError(code=mcp_types.INVALID_PARAMS, message=INVALID_PARAMS_MESSAGE)
 
-    message = str(error)
-    return MCPError(
-        code=mcp_types.INTERNAL_ERROR,
-        message=f"{error_msg_prefix}: {message}" if error_msg_prefix else message,
-    )
+    return MCPError(code=mcp_types.INTERNAL_ERROR, message=INTERNAL_ERROR_MESSAGE)
