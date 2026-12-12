@@ -26,9 +26,9 @@ classifiers = [
 ]
 dependencies = [
     "grpcio>=1.83.1",
-    "mcp==2.1.1",
+    "mcp==2.3.0",
     "protobuf>=6.33.5,<8.0.0",
-    "pydantic>=2.11.0,<3.0.0",
+    "pydantic>=2.12.0,<3.0.0",
     "mcp-grpc-transport-proto==0.2.0",
 ]
 
