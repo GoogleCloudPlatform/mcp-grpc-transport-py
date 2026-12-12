@@ -50,56 +50,26 @@ def struct_to_dict(struct: struct_pb2.Struct) -> dict[str, Any]:
 
 # ============================== Common / _meta ==============================
 
-def set_common_meta(
-    proto_with_common: Any,
-    params: dict[str, Any] | None,
-) -> None:
-    """If `_meta` is present in params, populate `proto.common.metadata`."""
-    if not params:
-        return
+def set_request_envelope(request: Any, params: dict[str, Any]) -> None:
+    """Copy the envelope keys of an SDK params dict to `request.common`.
+
+    The envelope keys do not depend on the method: `_meta` and `requestState`.
+    """
     meta = params.get("_meta")
-    if meta is None:
-        return
-    proto_with_common.common.metadata.CopyFrom(dict_to_struct(meta))
+    if meta is not None:
+        request.common.metadata.CopyFrom(dict_to_struct(meta))
+    request_state = params.get("requestState")
+    if request_state is not None:
+        request.common.request_state = request_state
 
 
-def extract_meta(proto_with_common: Any) -> dict[str, Any] | None:
-    """Pull `_meta` (camelCase contract: leading underscore is preserved) from `proto.common.metadata`."""
-    if not proto_with_common.HasField("common"):
-        return None
-    if not proto_with_common.common.HasField("metadata"):
-        return None
-    return struct_to_dict(proto_with_common.common.metadata)
-
-
-def meta_only_request_proto_to_params_dict(request: Any) -> dict[str, Any]:
-    """Convert a request that carries only `common` into the SDK's params dict."""
-    meta = extract_meta(request)
-    return {"_meta": meta} if meta is not None else {}
-
-
-def list_tools_params_dict_to_proto(
-    params: dict[str, Any],
-) -> mcp_messages_pb2.ListToolsRequest:
-    proto = mcp_messages_pb2.ListToolsRequest()
-    set_common_meta(proto, params)
-    return proto
-
-
-def list_resources_params_dict_to_proto(
-    params: dict[str, Any],
-) -> mcp_messages_pb2.ListResourcesRequest:
-    proto = mcp_messages_pb2.ListResourcesRequest()
-    set_common_meta(proto, params)
-    return proto
-
-
-def list_resource_templates_params_dict_to_proto(
-    params: dict[str, Any],
-) -> mcp_messages_pb2.ListResourceTemplatesRequest:
-    proto = mcp_messages_pb2.ListResourceTemplatesRequest()
-    set_common_meta(proto, params)
-    return proto
+def read_request_envelope(request: Any, out: dict[str, Any]) -> None:
+    """Copy `request.common` to the envelope keys of an SDK params dict."""
+    common = request.common
+    if common.HasField("metadata"):
+        out["_meta"] = struct_to_dict(common.metadata)
+    if common.HasField("request_state"):
+        out["requestState"] = common.request_state
 
 
 _RESULT_TYPE_TO_PROTO: dict[str, mcp_messages_pb2.ResultType] = {
@@ -125,12 +95,17 @@ def _has_cache_hints(response: Any) -> bool:
     return "ttl" in response.DESCRIPTOR.fields_by_name
 
 
+def is_input_required(response: Any) -> bool:
+    """Whether the response is an interim `input_required` result, which has no method-specific content."""
+    return response.common.result_type == mcp_messages_pb2.RESULT_TYPE_INPUT_REQUIRED
+
+
 def set_result_envelope(response: Any, result: dict[str, Any]) -> None:
     """Copy the envelope keys of an SDK result dict to the response message.
 
-    The envelope keys do not depend on the method: `_meta` and `resultType`
-    for every result, plus `ttlMs` and `cacheScope` for the responses that
-    have the `ttl` and `cache_scope` fields.
+    The envelope keys do not depend on the method: `_meta`, `resultType`, and
+    `requestState` for every result, plus `ttlMs` and `cacheScope` for the
+    responses that have the `ttl` and `cache_scope` fields.
     """
     meta = result.get("_meta")
     if meta is not None:
@@ -141,6 +116,9 @@ def set_result_envelope(response: Any, result: dict[str, Any]) -> None:
             response.common.result_type = _RESULT_TYPE_TO_PROTO[result_type]
         except KeyError:
             raise ValueError(f"Unsupported result type: {result_type!r}") from None
+    request_state = result.get("requestState")
+    if request_state is not None:
+        response.common.request_state = request_state
 
     if _has_cache_hints(response):
         ttl_ms = result.get("ttlMs")
@@ -167,8 +145,11 @@ def read_result_envelope(response: Any, out: dict[str, Any]) -> None:
     result_type = _RESULT_TYPE_FROM_PROTO.get(common.result_type)
     if result_type is not None:
         out["resultType"] = result_type
+    if common.HasField("request_state"):
+        out["requestState"] = common.request_state
 
-    if _has_cache_hints(response):
+    # An interim `input_required` result is never cached.
+    if _has_cache_hints(response) and not is_input_required(response):
         out["ttlMs"] = response.ttl.ToMilliseconds() if response.HasField("ttl") else _NO_CACHE_TTL_MS
         out["cacheScope"] = _CACHE_SCOPE_FROM_PROTO.get(response.cache_scope, _NO_CACHE_SCOPE)
 
@@ -395,7 +376,6 @@ def call_tool_params_dict_to_proto(
     if arguments is not None:
         request.arguments.CopyFrom(dict_to_struct(arguments))
     proto = mcp_messages_pb2.CallToolRequest(request=request)
-    set_common_meta(proto, params)
     return proto
 
 
@@ -406,9 +386,6 @@ def call_tool_request_proto_to_params_dict(
     result: dict[str, Any] = {"name": request.request.name}
     if request.request.HasField("arguments"):
         result["arguments"] = struct_to_dict(request.request.arguments)
-    meta = extract_meta(request)
-    if meta is not None:
-        result["_meta"] = meta
     return result
 
 
@@ -639,7 +616,6 @@ def read_resource_params_dict_to_proto(
     params: dict[str, Any],
 ) -> mcp_messages_pb2.ReadResourceRequest:
     proto = mcp_messages_pb2.ReadResourceRequest(uri=str(params.get("uri", "")))
-    set_common_meta(proto, params)
     return proto
 
 
@@ -647,9 +623,6 @@ def read_resource_request_proto_to_params_dict(
     request: mcp_messages_pb2.ReadResourceRequest,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {"uri": request.uri}
-    meta = extract_meta(request)
-    if meta is not None:
-        result["_meta"] = meta
     return result
 
 
@@ -746,14 +719,6 @@ def _prompt_proto_to_dict(proto: mcp_messages_pb2.Prompt) -> dict[str, Any]:
     return out
 
 
-def list_prompts_params_dict_to_proto(
-    params: dict[str, Any],
-) -> mcp_messages_pb2.ListPromptsRequest:
-    proto = mcp_messages_pb2.ListPromptsRequest()
-    set_common_meta(proto, params)
-    return proto
-
-
 def list_prompts_result_dict_to_proto(
     result: dict[str, Any],
 ) -> mcp_messages_pb2.ListPromptsResponse:
@@ -775,7 +740,6 @@ def get_prompt_params_dict_to_proto(
         name=params.get("name", ""),
         arguments=params.get("arguments") or {},
     )
-    set_common_meta(proto, params)
     return proto
 
 
@@ -786,9 +750,6 @@ def get_prompt_request_proto_to_params_dict(
     # A proto map has no presence; an empty map means "no arguments".
     if request.arguments:
         result["arguments"] = dict(request.arguments)
-    meta = extract_meta(request)
-    if meta is not None:
-        result["_meta"] = meta
     return result
 
 
@@ -849,7 +810,6 @@ def complete_params_dict_to_proto(
     # Preserve presence: an absent `context` stays absent.
     if context is not None:
         proto.context.CopyFrom(mcp_messages_pb2.CompletionRequest.Context(arguments=context.get("arguments") or {}))
-    set_common_meta(proto, params)
     return proto
 
 
@@ -875,9 +835,6 @@ def complete_request_proto_to_params_dict(
         if request.context.arguments:
             context["arguments"] = dict(request.context.arguments)
         result["context"] = context
-    meta = extract_meta(request)
-    if meta is not None:
-        result["_meta"] = meta
     return result
 
 

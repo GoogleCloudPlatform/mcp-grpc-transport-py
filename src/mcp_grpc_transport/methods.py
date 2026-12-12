@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Generic, TypeVar
 
 from google.protobuf.message import Message
+from mcp_grpc_transport_proto import mcp_messages_pb2
 
 from mcp_grpc_transport import convert
 
@@ -22,9 +23,29 @@ def _no_context(params: dict[str, Any]) -> str:
     return ""
 
 
+def _no_params(request_type: type[RequestT]) -> Callable[[dict[str, Any]], RequestT]:
+    """Converter for a method whose request has only the envelope."""
+
+    def build(params: dict[str, Any]) -> RequestT:
+        return request_type()
+
+    return build
+
+
+def _empty_params(request: Message) -> dict[str, Any]:
+    return {}
+
+
+_INPUT_REQUIRED = "input_required"
+
+
 @dataclass(frozen=True)
 class MethodBinding(Generic[RequestT, ResponseT]):
-    """One MCP method and the RPC that carries it."""
+    """One MCP method and the RPC that carries it.
+
+    The four converter fields handle the method-specific keys only. The four
+    methods add the envelope, which is the same for every method.
+    """
 
     method: str
     """MCP method name, for example `tools/list`."""
@@ -32,11 +53,11 @@ class MethodBinding(Generic[RequestT, ResponseT]):
     rpc: str
     """RPC name on the `Mcp` service, for example `ListTools`."""
 
-    params_to_request: Callable[[dict[str, Any]], RequestT]
-    """Client side: MCP params dict to request message."""
+    params_body_to_request: Callable[[dict[str, Any]], RequestT]
+    """Client side: the method-specific keys of an MCP params dict to request message."""
 
-    request_to_params: Callable[[RequestT], dict[str, Any]]
-    """Server side: request message to MCP params dict."""
+    request_to_params_body: Callable[[RequestT], dict[str, Any]]
+    """Server side: request message to the method-specific keys of an MCP params dict."""
 
     result_body_to_response: Callable[[dict[str, Any]], ResponseT]
     """Server side: the method-specific keys of an MCP result dict to response message."""
@@ -47,15 +68,29 @@ class MethodBinding(Generic[RequestT, ResponseT]):
     error_context: Callable[[dict[str, Any]], str] = _no_context
     """Client side: text that identifies the target of a failed call."""
 
+    def params_to_request(self, params: dict[str, Any]) -> RequestT:
+        """Client side: MCP params dict to request message, with the request envelope."""
+        request = self.params_body_to_request(params)
+        convert.set_request_envelope(request, params)
+        return request
+
+    def request_to_params(self, request: RequestT) -> dict[str, Any]:
+        """Server side: request message to MCP params dict, with the request envelope."""
+        params = self.request_to_params_body(request)
+        convert.read_request_envelope(request, params)
+        return params
+
     def result_to_response(self, result: dict[str, Any]) -> ResponseT:
         """Server side: MCP result dict to response message, with the result envelope."""
-        response = self.result_body_to_response(result)
+        # An interim `input_required` result has only envelope keys.
+        body = {} if result.get("resultType") == _INPUT_REQUIRED else result
+        response = self.result_body_to_response(body)
         convert.set_result_envelope(response, result)
         return response
 
     def response_to_result(self, response: ResponseT) -> dict[str, Any]:
         """Client side: response message to MCP result dict, with the result envelope."""
-        result = self.response_to_result_body(response)
+        result = {} if convert.is_input_required(response) else self.response_to_result_body(response)
         convert.read_result_envelope(response, result)
         return result
 
@@ -63,8 +98,8 @@ class MethodBinding(Generic[RequestT, ResponseT]):
 LIST_TOOLS = MethodBinding(
     method="tools/list",
     rpc="ListTools",
-    params_to_request=convert.list_tools_params_dict_to_proto,
-    request_to_params=convert.meta_only_request_proto_to_params_dict,
+    params_body_to_request=_no_params(mcp_messages_pb2.ListToolsRequest),
+    request_to_params_body=_empty_params,
     result_body_to_response=convert.list_tools_result_dict_to_proto,
     response_to_result_body=convert.list_tools_result_proto_to_dict,
 )
@@ -72,8 +107,8 @@ LIST_TOOLS = MethodBinding(
 CALL_TOOL = MethodBinding(
     method="tools/call",
     rpc="CallTool",
-    params_to_request=convert.call_tool_params_dict_to_proto,
-    request_to_params=convert.call_tool_request_proto_to_params_dict,
+    params_body_to_request=convert.call_tool_params_dict_to_proto,
+    request_to_params_body=convert.call_tool_request_proto_to_params_dict,
     result_body_to_response=convert.call_tool_result_dict_to_proto,
     response_to_result_body=convert.call_tool_result_proto_to_dict,
     error_context=lambda params: f" for tool {params.get('name', '<unknown>')}",
@@ -82,8 +117,8 @@ CALL_TOOL = MethodBinding(
 LIST_RESOURCES = MethodBinding(
     method="resources/list",
     rpc="ListResources",
-    params_to_request=convert.list_resources_params_dict_to_proto,
-    request_to_params=convert.meta_only_request_proto_to_params_dict,
+    params_body_to_request=_no_params(mcp_messages_pb2.ListResourcesRequest),
+    request_to_params_body=_empty_params,
     result_body_to_response=convert.list_resources_result_dict_to_proto,
     response_to_result_body=convert.list_resources_result_proto_to_dict,
 )
@@ -91,8 +126,8 @@ LIST_RESOURCES = MethodBinding(
 LIST_RESOURCE_TEMPLATES = MethodBinding(
     method="resources/templates/list",
     rpc="ListResourceTemplates",
-    params_to_request=convert.list_resource_templates_params_dict_to_proto,
-    request_to_params=convert.meta_only_request_proto_to_params_dict,
+    params_body_to_request=_no_params(mcp_messages_pb2.ListResourceTemplatesRequest),
+    request_to_params_body=_empty_params,
     result_body_to_response=convert.list_resource_templates_result_dict_to_proto,
     response_to_result_body=convert.list_resource_templates_result_proto_to_dict,
 )
@@ -100,8 +135,8 @@ LIST_RESOURCE_TEMPLATES = MethodBinding(
 READ_RESOURCE = MethodBinding(
     method="resources/read",
     rpc="ReadResource",
-    params_to_request=convert.read_resource_params_dict_to_proto,
-    request_to_params=convert.read_resource_request_proto_to_params_dict,
+    params_body_to_request=convert.read_resource_params_dict_to_proto,
+    request_to_params_body=convert.read_resource_request_proto_to_params_dict,
     result_body_to_response=convert.read_resource_result_dict_to_proto,
     response_to_result_body=convert.read_resource_result_proto_to_dict,
     error_context=lambda params: f" for {params.get('uri', '<unknown>')}",
@@ -110,8 +145,8 @@ READ_RESOURCE = MethodBinding(
 LIST_PROMPTS = MethodBinding(
     method="prompts/list",
     rpc="ListPrompts",
-    params_to_request=convert.list_prompts_params_dict_to_proto,
-    request_to_params=convert.meta_only_request_proto_to_params_dict,
+    params_body_to_request=_no_params(mcp_messages_pb2.ListPromptsRequest),
+    request_to_params_body=_empty_params,
     result_body_to_response=convert.list_prompts_result_dict_to_proto,
     response_to_result_body=convert.list_prompts_result_proto_to_dict,
 )
@@ -119,8 +154,8 @@ LIST_PROMPTS = MethodBinding(
 GET_PROMPT = MethodBinding(
     method="prompts/get",
     rpc="GetPrompt",
-    params_to_request=convert.get_prompt_params_dict_to_proto,
-    request_to_params=convert.get_prompt_request_proto_to_params_dict,
+    params_body_to_request=convert.get_prompt_params_dict_to_proto,
+    request_to_params_body=convert.get_prompt_request_proto_to_params_dict,
     result_body_to_response=convert.get_prompt_result_dict_to_proto,
     response_to_result_body=convert.get_prompt_result_proto_to_dict,
     error_context=lambda params: f" for prompt {params.get('name', '<unknown>')}",
@@ -129,8 +164,8 @@ GET_PROMPT = MethodBinding(
 COMPLETE = MethodBinding(
     method="completion/complete",
     rpc="Complete",
-    params_to_request=convert.complete_params_dict_to_proto,
-    request_to_params=convert.complete_request_proto_to_params_dict,
+    params_body_to_request=convert.complete_params_dict_to_proto,
+    request_to_params_body=convert.complete_request_proto_to_params_dict,
     result_body_to_response=convert.complete_result_dict_to_proto,
     response_to_result_body=convert.complete_result_proto_to_dict,
 )

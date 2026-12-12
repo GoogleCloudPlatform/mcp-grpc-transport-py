@@ -241,6 +241,27 @@ class IntegrationTest(absltest.TestCase, IsolatedAsyncioTestCase):
         self.assertEqual(cm.exception.code, mcp_types.UNSUPPORTED_PROTOCOL_VERSION)
         self.assertEqual(cm.exception.data, {"supported": list(MODERN_PROTOCOL_VERSIONS), "requested": "1900-01-01"})
 
+    async def test_input_required_result_and_retry_with_request_state(self):
+        """Multi round-trip: the server asks for a retry, and the retry carries the server's state back."""
+
+        async def call_tool(ctx, params):
+            if params.request_state is None:
+                return mcp_types.InputRequiredResult(request_state="step-1")
+            return mcp_types.CallToolResult(
+                content=[mcp_types.TextContent(type="text", text=f"resumed from {params.request_state}")]
+            )
+
+        server = Server("test-server", on_list_tools=self._list_no_tools, on_call_tool=call_tool)
+
+        async with run_server(server, self.address):
+            async with grpc_client_session(self.address) as session:
+                interim = await session.call_tool("wizard", {}, allow_input_required=True)
+                self.assertIsInstance(interim, mcp_types.InputRequiredResult)
+                self.assertEqual(interim.request_state, "step-1")
+
+                final = await session.call_tool("wizard", {}, request_state=interim.request_state)
+                self.assertEqual(final.content[0].text, "resumed from step-1")
+
     async def test_error_propagation_preserves_mcp_code(self):
         async def list_tools(ctx, params):
             return mcp_types.ListToolsResult(
