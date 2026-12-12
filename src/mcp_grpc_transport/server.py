@@ -21,7 +21,7 @@ from mcp.shared.transport_context import TransportContext
 from mcp.types import RequestId
 from mcp_grpc_transport_proto import mcp_messages_pb2, mcp_pb2, mcp_pb2_grpc
 
-from mcp_grpc_transport import errors, methods
+from mcp_grpc_transport import convert, errors, methods
 
 logger = logging.getLogger(__name__)
 
@@ -208,12 +208,15 @@ class McpServicer(mcp_pb2_grpc.McpServicer):
         if on_request is None:
             await context.abort(grpc.StatusCode.UNAVAILABLE, "Server not ready")
 
-        dctx = GRPCDispatchContext(GrpcTransportContext.from_servicer_context(context))
+        transport_ctx = GrpcTransportContext.from_servicer_context(context)
+        dctx = GRPCDispatchContext(transport_ctx)
         if self._idle is None:
             self._idle = anyio.Event()
         self._in_progress += 1
         try:
-            result_dict = await on_request(dctx, binding.method, binding.request_to_params(request))
+            params = binding.request_to_params(request)
+            convert.add_trace_context_to_meta(params, transport_ctx.headers or {})
+            result_dict = await on_request(dctx, binding.method, params)
             return binding.result_to_response(result_dict)
         except asyncio.CancelledError:
             # gRPC cancels this task when the client cancels the call or the deadline expires.

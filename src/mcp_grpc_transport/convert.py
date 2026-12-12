@@ -11,6 +11,7 @@ Field keys follow the SDK's JSON wire aliases (camelCase), matching what
 the SDK produces and accepts (`model_validate(..., by_name=False)`).
 """
 
+from collections.abc import Mapping
 import logging
 from typing import Any, cast
 
@@ -74,6 +75,33 @@ def struct_to_dict(struct: struct_pb2.Struct) -> dict[str, Any]:
 
 
 # ============================== Common / _meta ==============================
+
+# The `_meta` keys of the W3C trace context (MCP SEP-414). gRPC tracing tools
+# use metadata entries with the same names.
+TRACE_CONTEXT_KEYS: tuple[str, ...] = ("traceparent", "tracestate", "baggage")
+
+
+def trace_context_from_meta(params: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """Return the trace context entries of `params["_meta"]` as gRPC metadata entries."""
+    meta = params.get("_meta")
+    if not isinstance(meta, Mapping):
+        return []
+    entries = cast(Mapping[str, Any], meta)
+    return [(key, entries[key]) for key in TRACE_CONTEXT_KEYS if isinstance(entries.get(key), str)]
+
+
+def add_trace_context_to_meta(params: dict[str, Any], headers: Mapping[str, str]) -> None:
+    """Copy the trace context entries of gRPC metadata into `params["_meta"]`.
+
+    A key that `_meta` already has keeps its value: the message body is the
+    source of truth.
+    """
+    found = {key: headers[key] for key in TRACE_CONTEXT_KEYS if key in headers}
+    if not found:
+        return
+    meta = params.get("_meta")
+    params["_meta"] = {**found, **(cast(dict[str, Any], meta) if isinstance(meta, dict) else {})}
+
 
 def set_request_envelope(request: Any, params: dict[str, Any]) -> None:
     """Copy the envelope keys of an SDK params dict to `request.common`.
