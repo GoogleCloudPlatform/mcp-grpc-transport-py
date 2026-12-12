@@ -23,6 +23,15 @@ class StructHelpersTest(absltest.TestCase):
         self.assertEqual(struct.fields["nested"].struct_value.fields["num"].number_value, 42.0)
         self.assertEqual(convert.struct_to_dict(struct), d)
 
+    def test_integral_numbers_read_as_int_and_fractions_as_float(self):
+        d = {"count": 2, "ratio": 2.5, "flag": True, "items": [{"largest_exact": 2**53}]}
+        back = convert.struct_to_dict(convert.dict_to_struct(d))
+        self.assertIs(type(back["count"]), int)
+        self.assertIs(type(back["ratio"]), float)
+        self.assertIs(type(back["flag"]), bool)
+        self.assertIs(type(back["items"][0]["largest_exact"]), int)
+        self.assertEqual(back, d)
+
     def test_dict_to_struct_handles_none(self):
         struct = convert.dict_to_struct(None)
         self.assertIsInstance(struct, struct_pb2.Struct)

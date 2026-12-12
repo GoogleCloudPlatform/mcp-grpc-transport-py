@@ -20,7 +20,7 @@ For an overview of the server and client implementation details, read the docume
 ### 2. Pure Mapping in `convert.py`
 *   Keep translation functions in `convert.py` pure and stateless. They translate SDK wire dictionaries (camelCase keys) to Protobuf messages, and back. They do not build Pydantic models.
 *   Register each new pair of converters in the method table in `methods.py`.
-*   **Precision Loss Warning:** Be aware that Protobuf `Struct` maps all numbers to double-precision floats (`float` in Python). When writing handlers that expect integers (like port numbers or database IDs), always explicitly cast the deserialized dictionary values back to `int` (e.g. `int(params.arguments["a"])`).
+*   **Number Precision:** Protobuf `Struct` stores each number as a 64-bit float. `struct_to_dict` reads an integral value up to 2^53 as an `int` again. An integer above 2^53 loses precision in the `Struct`. Send such a value as a string.
 
 ### 3. Stateless Protocol Constraints
 *   gRPC transport uses unary requests. Do not attempt to add persistent duplex backchannel communication (like server-to-client active requests).
