@@ -6,12 +6,13 @@ from unittest import IsolatedAsyncioTestCase
 
 from absl.testing import absltest
 import grpc
+from mcp.client.session import ClientSession
 from mcp.server.lowlevel.server import Server
 from mcp.shared.exceptions import MCPError
 import mcp.types as mcp_types
-from mcp_types.version import LATEST_MODERN_VERSION
+from mcp_types.version import LATEST_MODERN_VERSION, MODERN_PROTOCOL_VERSIONS
 
-from mcp_grpc_transport import McpGrpcServer, grpc_client_session
+from mcp_grpc_transport import GRPCClientDispatcher, McpGrpcServer, grpc_client_session
 from tests.helpers import find_free_port
 
 
@@ -32,6 +33,10 @@ class IntegrationTest(absltest.TestCase, IsolatedAsyncioTestCase):
 
     def setUp(self) -> None:
         self.address = f"localhost:{find_free_port()}"
+
+    @staticmethod
+    async def _list_no_tools(ctx, params):
+        return mcp_types.ListToolsResult(tools=[])
 
     async def test_tools_round_trip(self):
         async def list_tools(ctx, params):
@@ -205,6 +210,36 @@ class IntegrationTest(absltest.TestCase, IsolatedAsyncioTestCase):
             tools.meta[mcp_types.SERVER_INFO_META_KEY],
             {"name": "identity-server", "version": "1.2.3"},
         )
+
+    async def test_request_without_the_protocol_envelope_is_rejected(self):
+        """A session that did not select the modern protocol sends no envelope in `_meta`."""
+        server = Server("test-server", on_list_tools=self._list_no_tools)
+
+        async with run_server(server, self.address):
+            async with ClientSession(dispatcher=GRPCClientDispatcher(self.address)) as session:
+                with self.assertRaises(MCPError) as cm:
+                    await session.list_tools()
+
+        self.assertEqual(cm.exception.code, mcp_types.INVALID_PARAMS)
+        self.assertIn(mcp_types.PROTOCOL_VERSION_META_KEY, cm.exception.message)
+
+    async def test_unsupported_protocol_version_names_the_supported_versions(self):
+        server = Server("test-server", on_list_tools=self._list_no_tools)
+        envelope = {
+            mcp_types.PROTOCOL_VERSION_META_KEY: "1900-01-01",
+            mcp_types.CLIENT_CAPABILITIES_META_KEY: {},
+        }
+
+        async with run_server(server, self.address):
+            dispatcher = GRPCClientDispatcher(self.address)
+            try:
+                with self.assertRaises(MCPError) as cm:
+                    await dispatcher.send_raw_request("tools/list", {"_meta": envelope})
+            finally:
+                await dispatcher.close()
+
+        self.assertEqual(cm.exception.code, mcp_types.UNSUPPORTED_PROTOCOL_VERSION)
+        self.assertEqual(cm.exception.data, {"supported": list(MODERN_PROTOCOL_VERSIONS), "requested": "1900-01-01"})
 
     async def test_error_propagation_preserves_mcp_code(self):
         async def list_tools(ctx, params):
