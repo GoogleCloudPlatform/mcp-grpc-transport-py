@@ -41,4 +41,27 @@ dev = [
     "absl-py>=2.2.0",
     "anyio>=4.0.0",
     "coverage>=7.0.0",
+    "pyright>=1.1.400",
+    "ruff>=0.17.0",
 ]
+
+[tool.setuptools.package-data]
+mcp_grpc_transport = ["py.typed"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+# E/F: pycodestyle and pyflakes. I: import order. B: bugbear. UP: pyupgrade.
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.isort]
+# Sort `import x` and `from x import y` together by module name.
+force-sort-within-sections = true
+known-first-party = ["mcp_grpc_transport", "tests"]
+
+[tool.pyright]
+include = ["src"]
+pythonVersion = "3.10"
+typeCheckingMode = "standard"

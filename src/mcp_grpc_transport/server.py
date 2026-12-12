@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping
 from contextlib import AsyncExitStack
 import logging
-from typing import Any
+from typing import Any, TypeVar
 
 import anyio
 import anyio.abc
@@ -21,14 +21,14 @@ from mcp.types import (
     PROTOCOL_VERSION_META_KEY,
     RequestId,
 )
+from mcp_grpc_transport_proto import mcp_messages_pb2, mcp_pb2_grpc
 from mcp_types.version import LATEST_HANDSHAKE_VERSION
 
-from mcp_grpc_transport import convert
-from mcp_grpc_transport import errors
-from mcp_grpc_transport_proto import mcp_messages_pb2
-from mcp_grpc_transport_proto import mcp_pb2_grpc
+from mcp_grpc_transport import convert, errors
 
 logger = logging.getLogger(__name__)
+
+ResponseT = TypeVar("ResponseT", bound=Message)
 
 
 def grpc_on_request(server: Server[Any], lifespan_state: Any) -> OnRequest:
@@ -145,9 +145,9 @@ class McpServicer(mcp_pb2_grpc.McpServicer):
         self,
         method: str,
         params: dict[str, Any] | None,
-        result_to_proto: Callable[[dict[str, Any]], Message],
+        result_to_proto: Callable[[dict[str, Any]], ResponseT],
         context: grpc.aio.ServicerContext,
-    ) -> Message:
+    ) -> ResponseT:
         # Snapshot the callback to avoid TOCTOU between the None-check and the call:
         # set_handlers(None, None) can race with an in-flight RPC during shutdown.
         on_request = self._on_request
@@ -333,6 +333,8 @@ class McpGrpcServer:
         # register handlers. In managed mode we own the listening socket;
         # in unmanaged mode the caller is expected to have started it.
         if not self.external_server:
+            # `__init__` rejects managed mode without an address.
+            assert self.address is not None
             if self.credentials is not None:
                 self.grpc_server.add_secure_port(self.address, self.credentials)
             else:
