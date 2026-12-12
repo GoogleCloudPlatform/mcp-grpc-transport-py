@@ -189,98 +189,88 @@ def call_tool_request_proto_to_params_dict(
 
 # ============================== CallTool content blocks ==============================
 
+def _fill_content_block(target: Any, block: dict[str, Any]) -> None:
+    """Set the content variant on `target` from one SDK content-block dict.
+
+    `target` is a message that has the fields `text`, `image`, `audio`,
+    `embedded_resource`, and `resource_link`: `CallToolResponse.Content` or
+    `PromptMessage`.
+    """
+    block_type = block.get("type")
+    if block_type == "text":
+        target.text.CopyFrom(mcp_messages_pb2.TextContent(text=block.get("text", "")))
+    elif block_type == "image":
+        target.image.CopyFrom(
+            mcp_messages_pb2.ImageContent(
+                data=block.get("data", "").encode(),
+                mime_type=block.get("mimeType") or "",
+            )
+        )
+    elif block_type == "audio":
+        target.audio.CopyFrom(
+            mcp_messages_pb2.AudioContent(
+                data=block.get("data", "").encode(),
+                mime_type=block.get("mimeType") or "",
+            )
+        )
+    elif block_type == "resource":
+        target.embedded_resource.CopyFrom(
+            mcp_messages_pb2.EmbeddedResource(
+                contents=_resource_contents_dict_to_proto(block.get("resource") or {}),
+            )
+        )
+    elif block_type == "resource_link":
+        target.resource_link.CopyFrom(_resource_dict_to_proto(block))
+    else:
+        raise ValueError(f"Unsupported content block type: {block_type!r}")
+
+
+def _read_content_block(source: Any) -> dict[str, Any]:
+    """Convert the content variant of `source` to the SDK's content-block dict.
+
+    `source` is a `CallToolResponse.Content` or a `PromptMessage`.
+    """
+    if source.HasField("text"):
+        return {"type": "text", "text": source.text.text}
+
+    if source.HasField("image"):
+        out: dict[str, Any] = {"type": "image", "data": source.image.data.decode()}
+        if source.image.mime_type:
+            out["mimeType"] = source.image.mime_type
+        return out
+
+    if source.HasField("audio"):
+        out = {"type": "audio", "data": source.audio.data.decode()}
+        if source.audio.mime_type:
+            out["mimeType"] = source.audio.mime_type
+        return out
+
+    if source.HasField("embedded_resource"):
+        return {
+            "type": "resource",
+            "resource": _resource_contents_proto_to_dict(source.embedded_resource.contents),
+        }
+
+    if source.HasField("resource_link"):
+        return {"type": "resource_link", **_resource_proto_to_dict(source.resource_link)}
+
+    raise ValueError(f"{type(source).__name__} has no content variant set")
+
+
 def _content_block_dict_to_proto(
     block: dict[str, Any],
 ) -> mcp_messages_pb2.CallToolResponse.Content:
     """Convert a single SDK content-block dict to a proto Content message."""
-    block_type = block.get("type")
-    if block_type == "text":
-        return mcp_messages_pb2.CallToolResponse.Content(
-            text=mcp_messages_pb2.TextContent(text=block.get("text", "")),
-        )
-    if block_type == "image":
-        return mcp_messages_pb2.CallToolResponse.Content(
-            image=mcp_messages_pb2.ImageContent(
-                data=block.get("data", "").encode(),
-                mime_type=block.get("mimeType") or "",
-            ),
-        )
-    if block_type == "audio":
-        return mcp_messages_pb2.CallToolResponse.Content(
-            audio=mcp_messages_pb2.AudioContent(
-                data=block.get("data", "").encode(),
-                mime_type=block.get("mimeType") or "",
-            ),
-        )
-    if block_type == "resource":
-        resource = block.get("resource") or {}
-        text = resource.get("text") or ""
-        blob_str = resource.get("blob") or ""
-        return mcp_messages_pb2.CallToolResponse.Content(
-            embedded_resource=mcp_messages_pb2.EmbeddedResource(
-                contents=mcp_messages_pb2.ResourceContents(
-                    uri=str(resource.get("uri", "")),
-                    mime_type=resource.get("mimeType") or "",
-                    text=text,
-                    blob=blob_str.encode() if blob_str else b"",
-                ),
-            ),
-        )
-    if block_type == "resource_link":
-        return mcp_messages_pb2.CallToolResponse.Content(
-            resource_link=mcp_messages_pb2.Resource(
-                uri=str(block.get("uri", "")),
-                name=block.get("name") or "",
-                title=block.get("title") or "",
-                description=block.get("description") or "",
-                mime_type=block.get("mimeType") or "",
-            ),
-        )
-    raise ValueError(f"Unsupported content block type: {block_type!r}")
+    content = mcp_messages_pb2.CallToolResponse.Content()
+    _fill_content_block(content, block)
+    return content
 
 
 def _content_block_proto_to_dict(
     proto: mcp_messages_pb2.CallToolResponse.Content,
 ) -> dict[str, Any]:
     """Convert a proto Content message to the SDK's content-block dict."""
-    if proto.HasField("text"):
-        return {"type": "text", "text": proto.text.text}
-
-    if proto.HasField("image"):
-        out: dict[str, Any] = {"type": "image", "data": proto.image.data.decode()}
-        if proto.image.mime_type:
-            out["mimeType"] = proto.image.mime_type
-        return out
-
-    if proto.HasField("audio"):
-        out = {"type": "audio", "data": proto.audio.data.decode()}
-        if proto.audio.mime_type:
-            out["mimeType"] = proto.audio.mime_type
-        return out
-
-    if proto.HasField("embedded_resource"):
-        contents = proto.embedded_resource.contents
-        resource: dict[str, Any] = {"uri": contents.uri}
-        if contents.mime_type:
-            resource["mimeType"] = contents.mime_type
-        if contents.blob:
-            resource["blob"] = contents.blob.decode()
-        else:
-            resource["text"] = contents.text
-        return {"type": "resource", "resource": resource}
-
-    if proto.HasField("resource_link"):
-        link = proto.resource_link
-        out = {"type": "resource_link", "uri": link.uri, "name": link.name}
-        if link.title:
-            out["title"] = link.title
-        if link.description:
-            out["description"] = link.description
-        if link.mime_type:
-            out["mimeType"] = link.mime_type
-        return out
-
-    raise ValueError("CallToolResponse.Content has no recognised oneof variant set")
+    return _read_content_block(proto)
 
 
 # ============================== CallTool result ==============================
@@ -464,3 +454,143 @@ def read_resource_result_proto_to_dict(
     proto: mcp_messages_pb2.ReadResourceResponse,
 ) -> dict[str, Any]:
     return {"contents": [_resource_contents_proto_to_dict(c) for c in proto.resource]}
+
+
+# ============================== Prompts ==============================
+
+_ROLE_TO_PROTO: dict[str, mcp_messages_pb2.Role] = {
+    "user": mcp_messages_pb2.ROLE_USER,
+    "assistant": mcp_messages_pb2.ROLE_ASSISTANT,
+}
+_ROLE_FROM_PROTO: dict[int, str] = {value: key for key, value in _ROLE_TO_PROTO.items()}
+
+
+def _role_to_proto(role: Any) -> mcp_messages_pb2.Role:
+    try:
+        return _ROLE_TO_PROTO[role]
+    except KeyError:
+        raise ValueError(f"Unsupported role: {role!r}") from None
+
+
+def _role_from_proto(role: int) -> str:
+    try:
+        return _ROLE_FROM_PROTO[role]
+    except KeyError:
+        raise ValueError(f"Unsupported role value: {role!r}") from None
+
+
+def _prompt_argument_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.Prompt.Argument:
+    return mcp_messages_pb2.Prompt.Argument(
+        name=d.get("name", ""),
+        title=d.get("title") or "",
+        description=d.get("description") or "",
+        required=bool(d.get("required", False)),
+    )
+
+
+def _prompt_argument_proto_to_dict(proto: mcp_messages_pb2.Prompt.Argument) -> dict[str, Any]:
+    out: dict[str, Any] = {"name": proto.name}
+    if proto.title:
+        out["title"] = proto.title
+    if proto.description:
+        out["description"] = proto.description
+    # Proto3 has no presence for `required`; false and absent are the same on the wire.
+    if proto.required:
+        out["required"] = True
+    return out
+
+
+def _prompt_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.Prompt:
+    return mcp_messages_pb2.Prompt(
+        name=d.get("name", ""),
+        title=d.get("title") or "",
+        description=d.get("description") or "",
+        arguments=[_prompt_argument_dict_to_proto(a) for a in d.get("arguments") or []],
+    )
+
+
+def _prompt_proto_to_dict(proto: mcp_messages_pb2.Prompt) -> dict[str, Any]:
+    out: dict[str, Any] = {"name": proto.name}
+    if proto.title:
+        out["title"] = proto.title
+    if proto.description:
+        out["description"] = proto.description
+    if proto.arguments:
+        out["arguments"] = [_prompt_argument_proto_to_dict(a) for a in proto.arguments]
+    return out
+
+
+def list_prompts_params_dict_to_proto(
+    params: dict[str, Any],
+) -> mcp_messages_pb2.ListPromptsRequest:
+    proto = mcp_messages_pb2.ListPromptsRequest()
+    set_common_meta(proto, params)
+    return proto
+
+
+def list_prompts_result_dict_to_proto(
+    result: dict[str, Any],
+) -> mcp_messages_pb2.ListPromptsResponse:
+    return mcp_messages_pb2.ListPromptsResponse(
+        common=_empty_response_common(),
+        prompts=[_prompt_dict_to_proto(p) for p in result.get("prompts") or []],
+    )
+
+
+def list_prompts_result_proto_to_dict(
+    proto: mcp_messages_pb2.ListPromptsResponse,
+) -> dict[str, Any]:
+    return {"prompts": [_prompt_proto_to_dict(p) for p in proto.prompts]}
+
+
+def get_prompt_params_dict_to_proto(
+    params: dict[str, Any],
+) -> mcp_messages_pb2.GetPromptRequest:
+    proto = mcp_messages_pb2.GetPromptRequest(
+        name=params.get("name", ""),
+        arguments=params.get("arguments") or {},
+    )
+    set_common_meta(proto, params)
+    return proto
+
+
+def get_prompt_request_proto_to_params_dict(
+    request: mcp_messages_pb2.GetPromptRequest,
+) -> dict[str, Any]:
+    result: dict[str, Any] = {"name": request.name}
+    # A proto map has no presence; an empty map means "no arguments".
+    if request.arguments:
+        result["arguments"] = dict(request.arguments)
+    meta = extract_meta(request)
+    if meta is not None:
+        result["_meta"] = meta
+    return result
+
+
+def _prompt_message_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.PromptMessage:
+    proto = mcp_messages_pb2.PromptMessage(role=_role_to_proto(d.get("role")))
+    _fill_content_block(proto, d.get("content") or {})
+    return proto
+
+
+def _prompt_message_proto_to_dict(proto: mcp_messages_pb2.PromptMessage) -> dict[str, Any]:
+    return {"role": _role_from_proto(proto.role), "content": _read_content_block(proto)}
+
+
+def get_prompt_result_dict_to_proto(
+    result: dict[str, Any],
+) -> mcp_messages_pb2.GetPromptResponse:
+    return mcp_messages_pb2.GetPromptResponse(
+        common=_empty_response_common(),
+        description=result.get("description") or "",
+        messages=[_prompt_message_dict_to_proto(m) for m in result.get("messages") or []],
+    )
+
+
+def get_prompt_result_proto_to_dict(
+    proto: mcp_messages_pb2.GetPromptResponse,
+) -> dict[str, Any]:
+    out: dict[str, Any] = {"messages": [_prompt_message_proto_to_dict(m) for m in proto.messages]}
+    if proto.description:
+        out["description"] = proto.description
+    return out

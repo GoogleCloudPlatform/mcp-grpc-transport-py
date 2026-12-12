@@ -95,12 +95,33 @@ READ_RESOURCE = MethodBinding(
     error_context=lambda params: f" for {params.get('uri', '<unknown>')}",
 )
 
+LIST_PROMPTS = MethodBinding(
+    method="prompts/list",
+    rpc="ListPrompts",
+    params_to_request=convert.list_prompts_params_dict_to_proto,
+    request_to_params=convert.meta_only_request_proto_to_params_dict,
+    result_to_response=convert.list_prompts_result_dict_to_proto,
+    response_to_result=convert.list_prompts_result_proto_to_dict,
+)
+
+GET_PROMPT = MethodBinding(
+    method="prompts/get",
+    rpc="GetPrompt",
+    params_to_request=convert.get_prompt_params_dict_to_proto,
+    request_to_params=convert.get_prompt_request_proto_to_params_dict,
+    result_to_response=convert.get_prompt_result_dict_to_proto,
+    response_to_result=convert.get_prompt_result_proto_to_dict,
+    error_context=lambda params: f" for prompt {params.get('name', '<unknown>')}",
+)
+
 BINDINGS: tuple[MethodBinding[Any, Any], ...] = (
     LIST_TOOLS,
     CALL_TOOL,
     LIST_RESOURCES,
     LIST_RESOURCE_TEMPLATES,
     READ_RESOURCE,
+    LIST_PROMPTS,
+    GET_PROMPT,
 )
 
 BY_METHOD: dict[str, MethodBinding[Any, Any]] = {binding.method: binding for binding in BINDINGS}
@@ -109,6 +130,8 @@ __all__ = [
     "BINDINGS",
     "BY_METHOD",
     "CALL_TOOL",
+    "GET_PROMPT",
+    "LIST_PROMPTS",
     "LIST_RESOURCES",
     "LIST_RESOURCE_TEMPLATES",
     "LIST_TOOLS",

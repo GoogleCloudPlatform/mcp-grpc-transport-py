@@ -130,6 +130,43 @@ class IntegrationTest(absltest.TestCase, IsolatedAsyncioTestCase):
                 self.assertLen(templates.resource_templates, 1)
                 self.assertEqual(templates.resource_templates[0].name, "template")
 
+    async def test_prompts_round_trip(self):
+        async def list_prompts(ctx, params):
+            return mcp_types.ListPromptsResult(
+                prompts=[
+                    mcp_types.Prompt(
+                        name="greet",
+                        arguments=[mcp_types.PromptArgument(name="who", required=True)],
+                    )
+                ]
+            )
+
+        async def get_prompt(ctx, params):
+            return mcp_types.GetPromptResult(
+                description="A greeting",
+                messages=[
+                    mcp_types.PromptMessage(
+                        role="user",
+                        content=mcp_types.TextContent(type="text", text=f"Hello {params.arguments['who']}"),
+                    )
+                ],
+            )
+
+        server = Server("test-server", on_list_prompts=list_prompts, on_get_prompt=get_prompt)
+
+        async with run_server(server, self.address) as address:
+            dispatcher = GRPCClientDispatcher(address)
+            async with ClientSession(dispatcher=dispatcher) as session:
+                prompts = await session.list_prompts()
+                self.assertLen(prompts.prompts, 1)
+                self.assertEqual(prompts.prompts[0].name, "greet")
+                self.assertTrue(prompts.prompts[0].arguments[0].required)
+
+                prompt = await session.get_prompt("greet", {"who": "gRPC"})
+                self.assertEqual(prompt.description, "A greeting")
+                self.assertEqual(prompt.messages[0].role, "user")
+                self.assertEqual(prompt.messages[0].content.text, "Hello gRPC")
+
     async def test_error_propagation_preserves_mcp_code(self):
         async def list_tools(ctx, params):
             return mcp_types.ListToolsResult(
