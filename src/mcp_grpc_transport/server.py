@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from contextlib import AsyncExitStack
+from dataclasses import dataclass, field
 import logging
 from typing import Any, TypeVar
 
@@ -15,6 +16,7 @@ from mcp.server.runner import serve_one
 from mcp.shared.dispatcher import CallOptions, DispatchContext, Dispatcher, OnNotify, OnRequest
 from mcp.shared.exceptions import MCPError, NoBackChannelError
 from mcp.shared.inbound import InboundLadderRejection, classify_inbound_request
+from mcp.shared.message import ServerMessageMetadata
 from mcp.shared.transport_context import TransportContext
 from mcp.types import RequestId
 from mcp_grpc_transport_proto import mcp_messages_pb2, mcp_pb2_grpc
@@ -77,12 +79,54 @@ def _lowlevel_server(mcp_server: Server[Any] | MCPServer) -> Server[Any]:
 DEFAULT_STOP_GRACE_SECONDS: float = 5.0
 
 
+@dataclass(kw_only=True, frozen=True)
+class GrpcTransportContext(TransportContext):
+    """Transport data of one inbound gRPC request.
+
+    A handler reads it from `ctx.request` (low-level `Server`) or from
+    `ctx.request_context.request` (`MCPServer`).
+
+    The inherited `headers` field has the text entries of the invocation
+    metadata. When a key occurs more than once, its values are joined
+    with ", ".
+    """
+
+    metadata: tuple[tuple[str, str | bytes], ...] = ()
+    """All entries of the invocation metadata, in order. Values of `-bin` keys are bytes."""
+
+    peer: str | None = None
+    """Address of the client, for example `ipv4:127.0.0.1:53124`."""
+
+    auth_context: Mapping[str, tuple[bytes, ...]] = field(default_factory=dict[str, tuple[bytes, ...]])
+    """Authentication properties of the connection, for example the peer certificate names with TLS."""
+
+    @classmethod
+    def from_servicer_context(cls, context: grpc.aio.ServicerContext[Any, Any]) -> "GrpcTransportContext":
+        metadata: tuple[tuple[str, str | bytes], ...] = tuple(
+            (key, value) for key, value in context.invocation_metadata() or ()
+        )
+        headers: dict[str, str] = {}
+        for key, value in metadata:
+            if isinstance(value, str):
+                headers[key] = f"{headers[key]}, {value}" if key in headers else value
+        return cls(
+            kind="grpc",
+            can_send_request=False,
+            headers=headers,
+            metadata=metadata,
+            peer=context.peer(),
+            auth_context={key: tuple(values) for key, values in context.auth_context().items()},
+        )
+
+
 class GRPCDispatchContext(DispatchContext[TransportContext]):
     """Per-request context for gRPC transport."""
 
     def __init__(self, transport_ctx: TransportContext):
         self._transport = transport_ctx
         self._cancel_event = anyio.Event()
+        # The SDK gives `request_context` to handlers as `ctx.request`.
+        self._message_metadata = ServerMessageMetadata(request_context=transport_ctx, can_send_request=False)
 
     @property
     def transport(self) -> TransportContext:
@@ -98,8 +142,8 @@ class GRPCDispatchContext(DispatchContext[TransportContext]):
         return None
 
     @property
-    def message_metadata(self) -> None:
-        return None
+    def message_metadata(self) -> ServerMessageMetadata:
+        return self._message_metadata
 
     @property
     def cancel_requested(self) -> anyio.Event:
@@ -141,10 +185,6 @@ class McpServicer(mcp_pb2_grpc.McpServicer):
         self._on_request = on_request
         self._on_notify = on_notify
 
-    def _get_context(self) -> GRPCDispatchContext:
-        transport_ctx = TransportContext(kind="grpc", can_send_request=False)
-        return GRPCDispatchContext(transport_ctx)
-
     async def _handle_rpc(
         self,
         binding: methods.MethodBinding[RequestT, ResponseT],
@@ -157,7 +197,7 @@ class McpServicer(mcp_pb2_grpc.McpServicer):
         if on_request is None:
             await context.abort(grpc.StatusCode.UNAVAILABLE, "Server not ready")
 
-        dctx = self._get_context()
+        dctx = GRPCDispatchContext(GrpcTransportContext.from_servicer_context(context))
         try:
             result_dict = await on_request(dctx, binding.method, binding.request_to_params(request))
             return binding.result_to_response(result_dict)
