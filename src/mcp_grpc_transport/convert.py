@@ -72,6 +72,36 @@ def extract_meta(proto_with_common: Any) -> dict[str, Any] | None:
     return struct_to_dict(proto_with_common.common.metadata)
 
 
+def meta_only_request_proto_to_params_dict(request: Any) -> dict[str, Any]:
+    """Convert a request that carries only `common` into the SDK's params dict."""
+    meta = extract_meta(request)
+    return {"_meta": meta} if meta is not None else {}
+
+
+def list_tools_params_dict_to_proto(
+    params: dict[str, Any],
+) -> mcp_messages_pb2.ListToolsRequest:
+    proto = mcp_messages_pb2.ListToolsRequest()
+    set_common_meta(proto, params)
+    return proto
+
+
+def list_resources_params_dict_to_proto(
+    params: dict[str, Any],
+) -> mcp_messages_pb2.ListResourcesRequest:
+    proto = mcp_messages_pb2.ListResourcesRequest()
+    set_common_meta(proto, params)
+    return proto
+
+
+def list_resource_templates_params_dict_to_proto(
+    params: dict[str, Any],
+) -> mcp_messages_pb2.ListResourceTemplatesRequest:
+    proto = mcp_messages_pb2.ListResourceTemplatesRequest()
+    set_common_meta(proto, params)
+    return proto
+
+
 def _empty_response_common() -> mcp_messages_pb2.ResponseFields:
     return mcp_messages_pb2.ResponseFields()
 

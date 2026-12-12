@@ -24,10 +24,11 @@ from mcp.types import (
 from mcp_grpc_transport_proto import mcp_messages_pb2, mcp_pb2_grpc
 from mcp_types.version import LATEST_HANDSHAKE_VERSION
 
-from mcp_grpc_transport import convert, errors
+from mcp_grpc_transport import errors, methods
 
 logger = logging.getLogger(__name__)
 
+RequestT = TypeVar("RequestT", bound=Message)
 ResponseT = TypeVar("ResponseT", bound=Message)
 
 
@@ -143,9 +144,8 @@ class McpServicer(mcp_pb2_grpc.McpServicer):
 
     async def _handle_rpc(
         self,
-        method: str,
-        params: dict[str, Any] | None,
-        result_to_proto: Callable[[dict[str, Any]], ResponseT],
+        binding: methods.MethodBinding[RequestT, ResponseT],
+        request: RequestT,
         context: grpc.aio.ServicerContext,
     ) -> ResponseT:
         # Snapshot the callback to avoid TOCTOU between the None-check and the call:
@@ -156,11 +156,11 @@ class McpServicer(mcp_pb2_grpc.McpServicer):
 
         dctx = self._get_context()
         try:
-            result_dict = await on_request(dctx, method, params)
-            return result_to_proto(result_dict)
+            result_dict = await on_request(dctx, binding.method, binding.request_to_params(request))
+            return binding.result_to_response(result_dict)
         except Exception as e:
             if not isinstance(e, MCPError):
-                logger.exception("Internal error in RPC handler: %s", method)
+                logger.exception("Internal error in RPC handler: %s", binding.method)
             mcp_err = errors.exception_to_mcp_error(e)
             grpc_code, message, metadata = errors.mcp_error_to_grpc_status(mcp_err)
             await context.abort(grpc_code, message, metadata)
@@ -170,16 +170,7 @@ class McpServicer(mcp_pb2_grpc.McpServicer):
         request: mcp_messages_pb2.ListToolsRequest,
         context: grpc.aio.ServicerContext,
     ) -> mcp_messages_pb2.ListToolsResponse:
-        params: dict[str, Any] = {}
-        meta = convert.extract_meta(request)
-        if meta is not None:
-            params["_meta"] = meta
-        return await self._handle_rpc(
-            method="tools/list",
-            params=params,
-            result_to_proto=convert.list_tools_result_dict_to_proto,
-            context=context,
-        )
+        return await self._handle_rpc(methods.LIST_TOOLS, request, context)
 
     async def CallTool(
         self,
@@ -188,47 +179,21 @@ class McpServicer(mcp_pb2_grpc.McpServicer):
     ) -> mcp_messages_pb2.CallToolResponse:
         if not request.HasField("request") or not request.request.name:
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Missing tool name")
-            return mcp_messages_pb2.CallToolResponse()
-
-        params = convert.call_tool_request_proto_to_params_dict(request)
-        return await self._handle_rpc(
-            method="tools/call",
-            params=params,
-            result_to_proto=convert.call_tool_result_dict_to_proto,
-            context=context,
-        )
+        return await self._handle_rpc(methods.CALL_TOOL, request, context)
 
     async def ListResources(
         self,
         request: mcp_messages_pb2.ListResourcesRequest,
         context: grpc.aio.ServicerContext,
     ) -> mcp_messages_pb2.ListResourcesResponse:
-        params: dict[str, Any] = {}
-        meta = convert.extract_meta(request)
-        if meta is not None:
-            params["_meta"] = meta
-        return await self._handle_rpc(
-            method="resources/list",
-            params=params,
-            result_to_proto=convert.list_resources_result_dict_to_proto,
-            context=context,
-        )
+        return await self._handle_rpc(methods.LIST_RESOURCES, request, context)
 
     async def ListResourceTemplates(
         self,
         request: mcp_messages_pb2.ListResourceTemplatesRequest,
         context: grpc.aio.ServicerContext,
     ) -> mcp_messages_pb2.ListResourceTemplatesResponse:
-        params: dict[str, Any] = {}
-        meta = convert.extract_meta(request)
-        if meta is not None:
-            params["_meta"] = meta
-        return await self._handle_rpc(
-            method="resources/templates/list",
-            params=params,
-            result_to_proto=convert.list_resource_templates_result_dict_to_proto,
-            context=context,
-        )
+        return await self._handle_rpc(methods.LIST_RESOURCE_TEMPLATES, request, context)
 
     async def ReadResource(
         self,
@@ -237,15 +202,7 @@ class McpServicer(mcp_pb2_grpc.McpServicer):
     ) -> mcp_messages_pb2.ReadResourceResponse:
         if not request.uri:
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Missing resource URI")
-            return mcp_messages_pb2.ReadResourceResponse()
-
-        params = convert.read_resource_request_proto_to_params_dict(request)
-        return await self._handle_rpc(
-            method="resources/read",
-            params=params,
-            result_to_proto=convert.read_resource_result_dict_to_proto,
-            context=context,
-        )
+        return await self._handle_rpc(methods.READ_RESOURCE, request, context)
 
 
 class GRPCServerDispatcher(Dispatcher[TransportContext]):
