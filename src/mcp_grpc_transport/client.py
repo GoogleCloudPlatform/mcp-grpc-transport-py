@@ -169,6 +169,13 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
         # None for methods that take no params.
         params_dict: dict[str, Any] = dict(params) if params else {}
 
+        if params_dict.get("cursor") is not None:
+            # The proto list messages have no cursor fields. The server returns all items in one response.
+            raise MCPError(
+                code=mcp_types.INVALID_PARAMS,
+                message="The gRPC transport cannot send a pagination cursor; a list request returns all items",
+            )
+
         request_proto = binding.params_to_request(params_dict)
         rpc = getattr(self.stub, binding.rpc)
         try:

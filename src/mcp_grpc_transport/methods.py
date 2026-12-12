@@ -68,6 +68,9 @@ class MethodBinding(Generic[RequestT, ResponseT]):
     error_context: Callable[[dict[str, Any]], str] = _no_context
     """Client side: text that identifies the target of a failed call."""
 
+    page_key: str | None = None
+    """For a list method: the result key that holds the items of one page."""
+
     def params_to_request(self, params: dict[str, Any]) -> RequestT:
         """Client side: MCP params dict to request message, with the request envelope."""
         request = self.params_body_to_request(params)
@@ -106,6 +109,7 @@ LIST_TOOLS = MethodBinding(
     request_to_params_body=_empty_params,
     result_body_to_response=convert.list_tools_result_dict_to_proto,
     response_to_result_body=convert.list_tools_result_proto_to_dict,
+    page_key="tools",
 )
 
 CALL_TOOL = MethodBinding(
@@ -125,6 +129,7 @@ LIST_RESOURCES = MethodBinding(
     request_to_params_body=_empty_params,
     result_body_to_response=convert.list_resources_result_dict_to_proto,
     response_to_result_body=convert.list_resources_result_proto_to_dict,
+    page_key="resources",
 )
 
 LIST_RESOURCE_TEMPLATES = MethodBinding(
@@ -134,6 +139,7 @@ LIST_RESOURCE_TEMPLATES = MethodBinding(
     request_to_params_body=_empty_params,
     result_body_to_response=convert.list_resource_templates_result_dict_to_proto,
     response_to_result_body=convert.list_resource_templates_result_proto_to_dict,
+    page_key="resourceTemplates",
 )
 
 READ_RESOURCE = MethodBinding(
@@ -153,6 +159,7 @@ LIST_PROMPTS = MethodBinding(
     request_to_params_body=_empty_params,
     result_body_to_response=convert.list_prompts_result_dict_to_proto,
     response_to_result_body=convert.list_prompts_result_proto_to_dict,
+    page_key="prompts",
 )
 
 GET_PROMPT = MethodBinding(

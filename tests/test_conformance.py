@@ -219,6 +219,66 @@ class DispatcherConformanceTest(absltest.TestCase, IsolatedAsyncioTestCase):
                 tg.cancel_scope.cancel()
             await handler.wait_until_stopped()
 
+    async def test_list_request_returns_all_pages_for_each_list_method(self):
+        """The proto has no cursor fields, so the server follows `nextCursor` itself."""
+        page_keys = {
+            "tools/list": ("tools", {"inputSchema": {"type": "object"}}),
+            "resources/list": ("resources", {"uri": "file:///x"}),
+            "resources/templates/list": ("resourceTemplates", {"uriTemplate": "file:///{x}"}),
+            "prompts/list": ("prompts", {}),
+        }
+        cursors_seen: list[object] = []
+
+        async def on_request(ctx, method, params):
+            key, extra = page_keys[method]
+            cursor = (params or {}).get("cursor")
+            cursors_seen.append(cursor)
+            page_number = {None: 1, "to-2": 2, "to-3": 3}[cursor]
+            page: dict[str, Any] = {key: [{"name": f"item-{page_number}", **extra}], "ttlMs": 100 * page_number}
+            if page_number < 3:
+                page["nextCursor"] = f"to-{page_number + 1}"
+            return page
+
+        async def on_notify(ctx, m, p):
+            pass
+
+        async with running_pair(
+            self.client_dispatcher, self.server_dispatcher,
+            server_on_request=on_request, server_on_notify=on_notify,
+        ):
+            for method, (key, _) in page_keys.items():
+                with self.subTest(method=method):
+                    cursors_seen.clear()
+                    result = await self.client_dispatcher.send_raw_request(method, {})
+
+                    self.assertEqual([item["name"] for item in result[key]], ["item-1", "item-2", "item-3"])
+                    self.assertEqual(cursors_seen, [None, "to-2", "to-3"])
+                    self.assertNotIn("nextCursor", result)
+                    self.assertEqual(result["ttlMs"], 100)
+
+    async def test_list_that_never_ends_stops_with_an_error(self):
+        async def on_request(ctx, method, params):
+            return {"tools": [], "nextCursor": "again"}
+
+        async def on_notify(ctx, m, p):
+            pass
+
+        async with running_pair(
+            self.client_dispatcher, self.server_dispatcher,
+            server_on_request=on_request, server_on_notify=on_notify,
+        ):
+            with self.assertRaises(MCPError) as cm, self.assertLogs("mcp_grpc_transport.server", "ERROR"):
+                await self.client_dispatcher.send_raw_request("tools/list", {})
+
+        self.assertEqual(cm.exception.error.code, mcp_types.INTERNAL_ERROR)
+
+    async def test_client_rejects_a_pagination_cursor(self):
+        with self.assertRaises(MCPError) as cm:
+            await self.client_dispatcher.send_raw_request("tools/list", {"cursor": "to-2"})
+
+        self.assertEqual(cm.exception.error.code, mcp_types.INVALID_PARAMS)
+        self.assertIn("cursor", cm.exception.message)
+
     async def test_meta_round_trips_to_server(self):
         """`_meta` supplied on the client must reach the server's handler params."""
         seen_params: dict[str, Any] = {}
