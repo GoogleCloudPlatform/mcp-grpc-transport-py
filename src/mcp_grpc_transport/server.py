@@ -1,5 +1,6 @@
 """Server-side gRPC transport for MCP."""
 
+import asyncio
 from collections.abc import Callable, Mapping
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
@@ -201,6 +202,10 @@ class McpServicer(mcp_pb2_grpc.McpServicer):
         try:
             result_dict = await on_request(dctx, binding.method, binding.request_to_params(request))
             return binding.result_to_response(result_dict)
+        except asyncio.CancelledError:
+            # gRPC cancels this task when the client cancels the call or the deadline expires.
+            dctx.cancel_requested.set()
+            raise
         except Exception as e:
             if not isinstance(e, MCPError):
                 logger.exception("Internal error in RPC handler: %s", binding.method)
