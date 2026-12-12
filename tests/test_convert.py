@@ -195,9 +195,9 @@ class CallToolResultTest(absltest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unsupported content block type"):
             convert.call_tool_result_dict_to_proto({"content": [{"type": "alien"}]})
 
-    def test_content_block_from_proto_raises_on_empty_oneof(self):
+    def test_content_block_from_proto_raises_when_no_variant_is_set(self):
         empty = mcp_messages_pb2.CallToolResponse.Content()
-        with self.assertRaisesRegex(ValueError, "no recognised oneof variant"):
+        with self.assertRaisesRegex(ValueError, "no content variant set"):
             convert._content_block_proto_to_dict(empty)
 
 
@@ -262,6 +262,59 @@ class ReadResourceTest(absltest.TestCase):
         proto = convert.read_resource_result_dict_to_proto(d)
         self.assertEqual(proto.resource[0].blob, b"dGVzdA==")
         self.assertEqual(convert.read_resource_result_proto_to_dict(proto), d)
+
+
+
+class PromptsTest(absltest.TestCase):
+
+    def test_list_round_trip(self):
+        d = {
+            "prompts": [
+                {
+                    "name": "review",
+                    "title": "Code review",
+                    "description": "Review a change",
+                    "arguments": [
+                        {"name": "diff", "description": "The change", "required": True},
+                        {"name": "style", "title": "Style guide"},
+                    ],
+                },
+                {"name": "minimal"},
+            ],
+        }
+        proto = convert.list_prompts_result_dict_to_proto(d)
+        self.assertTrue(proto.prompts[0].arguments[0].required)
+        self.assertFalse(proto.prompts[0].arguments[1].required)
+        self.assertEqual(convert.list_prompts_result_proto_to_dict(proto), d)
+
+    def test_get_params_round_trip(self):
+        d = {"name": "review", "arguments": {"diff": "+1 -1"}, "_meta": {"trace": "t1"}}
+        proto = convert.get_prompt_params_dict_to_proto(d)
+        self.assertEqual(proto.arguments["diff"], "+1 -1")
+        self.assertEqual(convert.get_prompt_request_proto_to_params_dict(proto), d)
+
+    def test_get_params_without_arguments_stay_without_arguments(self):
+        proto = convert.get_prompt_params_dict_to_proto({"name": "minimal"})
+        self.assertEqual(convert.get_prompt_request_proto_to_params_dict(proto), {"name": "minimal"})
+
+    def test_get_result_round_trip_keeps_role_and_content(self):
+        d = {
+            "description": "A review prompt",
+            "messages": [
+                {"role": "user", "content": {"type": "text", "text": "Review this"}},
+                {"role": "assistant", "content": {"type": "image", "data": "aGk=", "mimeType": "image/png"}},
+            ],
+        }
+        proto = convert.get_prompt_result_dict_to_proto(d)
+        self.assertEqual(proto.messages[0].role, mcp_messages_pb2.ROLE_USER)
+        self.assertEqual(proto.messages[1].role, mcp_messages_pb2.ROLE_ASSISTANT)
+        self.assertEqual(convert.get_prompt_result_proto_to_dict(proto), d)
+
+    def test_unknown_role_raises(self):
+        with self.assertRaisesRegex(ValueError, "Unsupported role"):
+            convert.get_prompt_result_dict_to_proto(
+                {"messages": [{"role": "system", "content": {"type": "text", "text": "x"}}]}
+            )
 
 
 if __name__ == "__main__":
