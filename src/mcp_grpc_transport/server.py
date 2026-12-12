@@ -152,7 +152,7 @@ class GRPCDispatchContext(DispatchContext[TransportContext]):
     async def progress(self, progress: float, total: float | None = None, message: str | None = None) -> None:
         # Progress notifications require a server->client channel which unary gRPC does not provide.
         # We drop them rather than raise, so handlers that opportunistically report progress still work.
-        logger.debug("Dropping progress notification on unary gRPC transport")
+        _log_dropped_notification("notifications/progress")
 
     async def send_raw_request(
         self,
@@ -164,7 +164,25 @@ class GRPCDispatchContext(DispatchContext[TransportContext]):
 
     async def notify(self, method: str, params: Mapping[str, Any] | None, opts: CallOptions | None = None) -> None:
         # Server-to-client notifications are not supported on stateless unary gRPC.
+        _log_dropped_notification(method)
         raise NoBackChannelError(method)
+
+
+# The notification methods for which the one-time warning was logged.
+_warned_dropped_notifications: set[str] = set()
+
+
+def _log_dropped_notification(method: str) -> None:
+    """Log that a notification has no path to the client: one warning for each method, then debug."""
+    if method in _warned_dropped_notifications:
+        logger.debug("Dropping %s: the gRPC transport cannot send notifications to the client", method)
+        return
+    _warned_dropped_notifications.add(method)
+    logger.warning(
+        "Dropping %s: the gRPC transport cannot send notifications to the client. "
+        "More drops of this method are logged at debug level.",
+        method,
+    )
 
 
 # Upper limit for the pages of one list request, as a guard against a handler that never ends its list.

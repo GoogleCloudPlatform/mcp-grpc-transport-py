@@ -14,6 +14,7 @@ import mcp.types as mcp_types
 from mcp_grpc_transport_proto import mcp_pb2_grpc
 
 from mcp_grpc_transport import GRPCClientDispatcher
+from mcp_grpc_transport import server as server_module
 from mcp_grpc_transport.server import GRPCServerDispatcher, McpServicer
 from tests.helpers import find_free_port
 
@@ -278,6 +279,40 @@ class DispatcherConformanceTest(absltest.TestCase, IsolatedAsyncioTestCase):
 
         self.assertEqual(cm.exception.error.code, mcp_types.INVALID_PARAMS)
         self.assertIn("cursor", cm.exception.message)
+
+    async def test_dropped_progress_logs_one_warning(self):
+        server_module._warned_dropped_notifications.clear()
+
+        async def on_request(ctx, method, params):
+            await ctx.progress(1, 2)
+            await ctx.progress(2, 2)
+            return {"tools": []}
+
+        async def on_notify(ctx, m, p):
+            pass
+
+        async with running_pair(
+            self.client_dispatcher, self.server_dispatcher,
+            server_on_request=on_request, server_on_notify=on_notify,
+        ):
+            with self.assertLogs("mcp_grpc_transport.server", "WARNING") as logs:
+                await self.client_dispatcher.send_raw_request("tools/list", {})
+
+        self.assertLen(logs.output, 1)
+        self.assertIn("notifications/progress", logs.output[0])
+
+    async def test_unsupported_method_error_explains_the_limit(self):
+        expected_hints = {
+            "initialize": "adopt_modern_protocol",
+            "server/discover": "adopt_modern_protocol",
+            "subscriptions/listen": "no RPC that sends notifications",
+        }
+        for method, hint in expected_hints.items():
+            with self.subTest(method=method):
+                with self.assertRaises(MCPError) as cm:
+                    await self.client_dispatcher.send_raw_request(method, {})
+                self.assertEqual(cm.exception.error.code, mcp_types.METHOD_NOT_FOUND)
+                self.assertIn(hint, cm.exception.message)
 
     async def test_meta_round_trips_to_server(self):
         """`_meta` supplied on the client must reach the server's handler params."""
