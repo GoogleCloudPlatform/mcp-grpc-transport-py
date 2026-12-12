@@ -102,8 +102,37 @@ def list_resource_templates_params_dict_to_proto(
     return proto
 
 
-def _empty_response_common() -> mcp_messages_pb2.ResponseFields:
-    return mcp_messages_pb2.ResponseFields()
+_RESULT_TYPE_TO_PROTO: dict[str, mcp_messages_pb2.ResultType] = {
+    "complete": mcp_messages_pb2.RESULT_TYPE_COMPLETE,
+    "input_required": mcp_messages_pb2.RESULT_TYPE_INPUT_REQUIRED,
+}
+_RESULT_TYPE_FROM_PROTO: dict[int, str] = {value: key for key, value in _RESULT_TYPE_TO_PROTO.items()}
+
+
+def set_result_envelope(response: Any, result: dict[str, Any]) -> None:
+    """Copy the envelope keys of an SDK result dict to `response.common`.
+
+    The envelope keys are the same for every method: `_meta` and `resultType`.
+    """
+    meta = result.get("_meta")
+    if meta is not None:
+        response.common.metadata.CopyFrom(dict_to_struct(meta))
+    result_type = result.get("resultType")
+    if result_type is not None:
+        try:
+            response.common.result_type = _RESULT_TYPE_TO_PROTO[result_type]
+        except KeyError:
+            raise ValueError(f"Unsupported result type: {result_type!r}") from None
+
+
+def read_result_envelope(response: Any, out: dict[str, Any]) -> None:
+    """Copy `response.common` to the envelope keys of an SDK result dict."""
+    common = response.common
+    if common.HasField("metadata"):
+        out["_meta"] = struct_to_dict(common.metadata)
+    result_type = _RESULT_TYPE_FROM_PROTO.get(common.result_type)
+    if result_type is not None:
+        out["resultType"] = result_type
 
 
 # ============================== Shared field helpers ==============================
@@ -300,7 +329,6 @@ def list_tools_result_dict_to_proto(
     """Build a ListToolsResponse from the SDK's dumped ListToolsResult dict."""
     tools = result.get("tools") or []
     return mcp_messages_pb2.ListToolsResponse(
-        common=_empty_response_common(),
         tools=[_tool_dict_to_proto(t) for t in tools],
     )
 
@@ -443,7 +471,6 @@ def call_tool_result_dict_to_proto(
 ) -> mcp_messages_pb2.CallToolResponse:
     """Convert the SDK's CallToolResult dict to a CallToolResponse proto."""
     response = mcp_messages_pb2.CallToolResponse(
-        common=_empty_response_common(),
         is_error=bool(result.get("isError", False)),
     )
     for block in result.get("content") or []:
@@ -505,7 +532,6 @@ def list_resources_result_dict_to_proto(
 ) -> mcp_messages_pb2.ListResourcesResponse:
     resources = result.get("resources") or []
     return mcp_messages_pb2.ListResourcesResponse(
-        common=_empty_response_common(),
         resources=[_resource_dict_to_proto(r) for r in resources],
     )
 
@@ -555,7 +581,6 @@ def list_resource_templates_result_dict_to_proto(
 ) -> mcp_messages_pb2.ListResourceTemplatesResponse:
     templates = result.get("resourceTemplates") or []
     return mcp_messages_pb2.ListResourceTemplatesResponse(
-        common=_empty_response_common(),
         resource_templates=[_resource_template_dict_to_proto(t) for t in templates],
     )
 
@@ -625,7 +650,6 @@ def read_resource_result_dict_to_proto(
 ) -> mcp_messages_pb2.ReadResourceResponse:
     contents = result.get("contents") or []
     return mcp_messages_pb2.ReadResourceResponse(
-        common=_empty_response_common(),
         resource=[_resource_contents_dict_to_proto(c) for c in contents],
     )
 
@@ -696,7 +720,6 @@ def list_prompts_result_dict_to_proto(
     result: dict[str, Any],
 ) -> mcp_messages_pb2.ListPromptsResponse:
     return mcp_messages_pb2.ListPromptsResponse(
-        common=_empty_response_common(),
         prompts=[_prompt_dict_to_proto(p) for p in result.get("prompts") or []],
     )
 
@@ -745,7 +768,6 @@ def get_prompt_result_dict_to_proto(
     result: dict[str, Any],
 ) -> mcp_messages_pb2.GetPromptResponse:
     return mcp_messages_pb2.GetPromptResponse(
-        common=_empty_response_common(),
         description=result.get("description") or "",
         messages=[_prompt_message_dict_to_proto(m) for m in result.get("messages") or []],
     )
@@ -826,7 +848,6 @@ def complete_result_dict_to_proto(
 ) -> mcp_messages_pb2.CompletionResponse:
     completion = result.get("completion") or {}
     proto = mcp_messages_pb2.CompletionResponse(
-        common=_empty_response_common(),
         values=completion.get("values") or [],
         has_more=bool(completion.get("hasMore", False)),
     )
