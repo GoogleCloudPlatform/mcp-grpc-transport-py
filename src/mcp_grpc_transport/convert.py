@@ -164,6 +164,65 @@ def _read_icons(proto: Any, out: dict[str, Any]) -> None:
         out["icons"] = [_icon_proto_to_dict(icon) for icon in proto.icons]
 
 
+_ROLE_TO_PROTO: dict[str, mcp_messages_pb2.Role] = {
+    "user": mcp_messages_pb2.ROLE_USER,
+    "assistant": mcp_messages_pb2.ROLE_ASSISTANT,
+}
+_ROLE_FROM_PROTO: dict[int, str] = {value: key for key, value in _ROLE_TO_PROTO.items()}
+
+
+def _role_to_proto(role: Any) -> mcp_messages_pb2.Role:
+    try:
+        return _ROLE_TO_PROTO[role]
+    except KeyError:
+        raise ValueError(f"Unsupported role: {role!r}") from None
+
+
+def _role_from_proto(role: int) -> str:
+    try:
+        return _ROLE_FROM_PROTO[role]
+    except KeyError:
+        raise ValueError(f"Unsupported role value: {role!r}") from None
+
+
+def _float32_to_float(value: float) -> float:
+    """Return the shortest decimal that gives the same float32, so 0.8 stays 0.8."""
+    return float(f"{value:.7g}")
+
+
+def _annotations_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.Annotations:
+    proto = mcp_messages_pb2.Annotations(audience=[_role_to_proto(role) for role in d.get("audience") or []])
+    priority = d.get("priority")
+    if priority is not None:
+        proto.priority = priority
+    last_modified = d.get("lastModified")
+    if last_modified is not None:
+        proto.last_modified = last_modified
+    return proto
+
+
+def _annotations_proto_to_dict(proto: mcp_messages_pb2.Annotations) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if proto.audience:
+        out["audience"] = [_role_from_proto(role) for role in proto.audience]
+    if proto.HasField("priority"):
+        out["priority"] = _float32_to_float(proto.priority)
+    if proto.HasField("last_modified"):
+        out["lastModified"] = proto.last_modified
+    return out
+
+
+def _set_annotations(proto: Any, d: dict[str, Any]) -> None:
+    annotations = d.get("annotations")
+    if annotations is not None:
+        proto.annotations.CopyFrom(_annotations_dict_to_proto(annotations))
+
+
+def _read_annotations(proto: Any, out: dict[str, Any]) -> None:
+    if proto.HasField("annotations"):
+        out["annotations"] = _annotations_proto_to_dict(proto.annotations)
+
+
 # ============================== Tools ==============================
 
 def _hint(d: dict[str, Any], key: str, default: bool) -> bool:
@@ -297,32 +356,36 @@ def _fill_content_block(target: Any, block: dict[str, Any]) -> None:
     `PromptMessage`.
     """
     block_type = block.get("type")
+    variant: Any
     if block_type == "text":
-        target.text.CopyFrom(mcp_messages_pb2.TextContent(text=block.get("text", "")))
+        variant = mcp_messages_pb2.TextContent(text=block.get("text", ""))
+        field = target.text
     elif block_type == "image":
-        target.image.CopyFrom(
-            mcp_messages_pb2.ImageContent(
-                data=block.get("data", "").encode(),
-                mime_type=block.get("mimeType") or "",
-            )
+        variant = mcp_messages_pb2.ImageContent(
+            data=block.get("data", "").encode(),
+            mime_type=block.get("mimeType") or "",
         )
+        field = target.image
     elif block_type == "audio":
-        target.audio.CopyFrom(
-            mcp_messages_pb2.AudioContent(
-                data=block.get("data", "").encode(),
-                mime_type=block.get("mimeType") or "",
-            )
+        variant = mcp_messages_pb2.AudioContent(
+            data=block.get("data", "").encode(),
+            mime_type=block.get("mimeType") or "",
         )
+        field = target.audio
     elif block_type == "resource":
-        target.embedded_resource.CopyFrom(
-            mcp_messages_pb2.EmbeddedResource(
-                contents=_resource_contents_dict_to_proto(block.get("resource") or {}),
-            )
+        variant = mcp_messages_pb2.EmbeddedResource(
+            contents=_resource_contents_dict_to_proto(block.get("resource") or {}),
         )
+        field = target.embedded_resource
     elif block_type == "resource_link":
+        # A resource link is a `Resource`, which maps its own annotations and `_meta`.
         target.resource_link.CopyFrom(_resource_dict_to_proto(block))
+        return
     else:
         raise ValueError(f"Unsupported content block type: {block_type!r}")
+    _set_annotations(variant, block)
+    _set_metadata(variant, block)
+    field.CopyFrom(variant)
 
 
 def _read_content_block(source: Any) -> dict[str, Any]:
@@ -330,31 +393,31 @@ def _read_content_block(source: Any) -> dict[str, Any]:
 
     `source` is a `CallToolResponse.Content` or a `PromptMessage`.
     """
+    variant: Any
+    out: dict[str, Any]
     if source.HasField("text"):
-        return {"type": "text", "text": source.text.text}
-
-    if source.HasField("image"):
-        out: dict[str, Any] = {"type": "image", "data": source.image.data.decode()}
-        if source.image.mime_type:
-            out["mimeType"] = source.image.mime_type
-        return out
-
-    if source.HasField("audio"):
-        out = {"type": "audio", "data": source.audio.data.decode()}
-        if source.audio.mime_type:
-            out["mimeType"] = source.audio.mime_type
-        return out
-
-    if source.HasField("embedded_resource"):
-        return {
-            "type": "resource",
-            "resource": _resource_contents_proto_to_dict(source.embedded_resource.contents),
-        }
-
-    if source.HasField("resource_link"):
+        variant = source.text
+        out = {"type": "text", "text": variant.text}
+    elif source.HasField("image"):
+        variant = source.image
+        out = {"type": "image", "data": variant.data.decode()}
+        if variant.mime_type:
+            out["mimeType"] = variant.mime_type
+    elif source.HasField("audio"):
+        variant = source.audio
+        out = {"type": "audio", "data": variant.data.decode()}
+        if variant.mime_type:
+            out["mimeType"] = variant.mime_type
+    elif source.HasField("embedded_resource"):
+        variant = source.embedded_resource
+        out = {"type": "resource", "resource": _resource_contents_proto_to_dict(variant.contents)}
+    elif source.HasField("resource_link"):
         return {"type": "resource_link", **_resource_proto_to_dict(source.resource_link)}
-
-    raise ValueError(f"{type(source).__name__} has no content variant set")
+    else:
+        raise ValueError(f"{type(source).__name__} has no content variant set")
+    _read_annotations(variant, out)
+    _read_metadata(variant, out)
+    return out
 
 
 def _content_block_dict_to_proto(
@@ -407,7 +470,7 @@ def call_tool_result_proto_to_dict(
 # ============================== Resources ==============================
 
 def _resource_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.Resource:
-    return mcp_messages_pb2.Resource(
+    proto = mcp_messages_pb2.Resource(
         uri=str(d.get("uri", "")),
         name=d.get("name", ""),
         title=d.get("title") or "",
@@ -415,6 +478,10 @@ def _resource_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.Resource:
         mime_type=d.get("mimeType") or "",
         size=d.get("size") or 0,
     )
+    _set_annotations(proto, d)
+    _set_icons(proto, d)
+    _set_metadata(proto, d)
+    return proto
 
 
 def _resource_proto_to_dict(proto: mcp_messages_pb2.Resource) -> dict[str, Any]:
@@ -427,6 +494,9 @@ def _resource_proto_to_dict(proto: mcp_messages_pb2.Resource) -> dict[str, Any]:
         out["mimeType"] = proto.mime_type
     if proto.size:
         out["size"] = proto.size
+    _read_annotations(proto, out)
+    _read_icons(proto, out)
+    _read_metadata(proto, out)
     return out
 
 
@@ -451,13 +521,17 @@ def list_resources_result_proto_to_dict(
 def _resource_template_dict_to_proto(
     d: dict[str, Any],
 ) -> mcp_messages_pb2.ResourceTemplate:
-    return mcp_messages_pb2.ResourceTemplate(
+    proto = mcp_messages_pb2.ResourceTemplate(
         uri_template=str(d.get("uriTemplate", "")),
         name=d.get("name", ""),
         title=d.get("title") or "",
         description=d.get("description") or "",
         mime_type=d.get("mimeType") or "",
     )
+    _set_annotations(proto, d)
+    _set_icons(proto, d)
+    _set_metadata(proto, d)
+    return proto
 
 
 def _resource_template_proto_to_dict(
@@ -470,6 +544,9 @@ def _resource_template_proto_to_dict(
         out["description"] = proto.description
     if proto.mime_type:
         out["mimeType"] = proto.mime_type
+    _read_annotations(proto, out)
+    _read_icons(proto, out)
+    _read_metadata(proto, out)
     return out
 
 
@@ -518,12 +595,14 @@ def _resource_contents_dict_to_proto(
 ) -> mcp_messages_pb2.ResourceContents:
     text = d.get("text") or ""
     blob = d.get("blob") or ""
-    return mcp_messages_pb2.ResourceContents(
+    proto = mcp_messages_pb2.ResourceContents(
         uri=str(d.get("uri", "")),
         mime_type=d.get("mimeType") or "",
         text=text,
         blob=blob.encode() if blob else b"",
     )
+    _set_metadata(proto, d)
+    return proto
 
 
 def _resource_contents_proto_to_dict(
@@ -537,6 +616,7 @@ def _resource_contents_proto_to_dict(
         out["blob"] = proto.blob.decode()
     else:
         out["text"] = proto.text
+    _read_metadata(proto, out)
     return out
 
 
@@ -557,27 +637,6 @@ def read_resource_result_proto_to_dict(
 
 
 # ============================== Prompts ==============================
-
-_ROLE_TO_PROTO: dict[str, mcp_messages_pb2.Role] = {
-    "user": mcp_messages_pb2.ROLE_USER,
-    "assistant": mcp_messages_pb2.ROLE_ASSISTANT,
-}
-_ROLE_FROM_PROTO: dict[int, str] = {value: key for key, value in _ROLE_TO_PROTO.items()}
-
-
-def _role_to_proto(role: Any) -> mcp_messages_pb2.Role:
-    try:
-        return _ROLE_TO_PROTO[role]
-    except KeyError:
-        raise ValueError(f"Unsupported role: {role!r}") from None
-
-
-def _role_from_proto(role: int) -> str:
-    try:
-        return _ROLE_FROM_PROTO[role]
-    except KeyError:
-        raise ValueError(f"Unsupported role value: {role!r}") from None
-
 
 def _prompt_argument_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.Prompt.Argument:
     return mcp_messages_pb2.Prompt.Argument(
@@ -601,12 +660,15 @@ def _prompt_argument_proto_to_dict(proto: mcp_messages_pb2.Prompt.Argument) -> d
 
 
 def _prompt_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.Prompt:
-    return mcp_messages_pb2.Prompt(
+    proto = mcp_messages_pb2.Prompt(
         name=d.get("name", ""),
         title=d.get("title") or "",
         description=d.get("description") or "",
         arguments=[_prompt_argument_dict_to_proto(a) for a in d.get("arguments") or []],
     )
+    _set_icons(proto, d)
+    _set_metadata(proto, d)
+    return proto
 
 
 def _prompt_proto_to_dict(proto: mcp_messages_pb2.Prompt) -> dict[str, Any]:
@@ -617,6 +679,8 @@ def _prompt_proto_to_dict(proto: mcp_messages_pb2.Prompt) -> dict[str, Any]:
         out["description"] = proto.description
     if proto.arguments:
         out["arguments"] = [_prompt_argument_proto_to_dict(a) for a in proto.arguments]
+    _read_icons(proto, out)
+    _read_metadata(proto, out)
     return out
 
 
