@@ -85,9 +85,13 @@ class DispatcherConformanceTest(absltest.TestCase, IsolatedAsyncioTestCase):
         self.assertIn("tools", res)
         self.assertEqual(res["tools"][0]["name"], "test")
 
-    async def test_send_raw_request_mcp_error(self):
+    async def test_send_raw_request_mcp_error_keeps_code_message_and_data(self):
+        data = {"supported": ["2026-07-28"], "requested": "1900-01-01"}
+
         async def on_request(ctx, method, params):
-            raise MCPError(code=mcp_types.INVALID_PARAMS, message="bad params")
+            raise MCPError(
+                code=mcp_types.UNSUPPORTED_PROTOCOL_VERSION, message="Unsupported protocol version", data=data
+            )
 
         async def on_notify(ctx, m, p):
             pass
@@ -99,8 +103,9 @@ class DispatcherConformanceTest(absltest.TestCase, IsolatedAsyncioTestCase):
             with self.assertRaises(MCPError) as cm:
                 await self.client_dispatcher.send_raw_request("tools/list", {})
 
-        self.assertEqual(cm.exception.error.code, mcp_types.INVALID_PARAMS)
-        self.assertIn("bad params", cm.exception.message)
+        self.assertEqual(cm.exception.error.code, mcp_types.UNSUPPORTED_PROTOCOL_VERSION)
+        self.assertEqual(cm.exception.message, "Unsupported protocol version")
+        self.assertEqual(cm.exception.data, data)
 
     async def test_send_raw_request_generic_error_keeps_internal_text_on_the_server(self):
         async def on_request(ctx, method, params):

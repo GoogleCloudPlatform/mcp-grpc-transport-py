@@ -28,7 +28,7 @@ class FakeAioRpcError(grpc.aio.AioRpcError):
         self,
         code: grpc.StatusCode,
         details: str = "",
-        trailing_metadata: tuple[tuple[str, str], ...] = (),
+        trailing_metadata: tuple[tuple[str, str | bytes], ...] = (),
     ):
         self._code = code
         self._details = details
@@ -51,9 +51,12 @@ def make_fake_aio_rpc_error(
     code: grpc.StatusCode,
     details: str = "",
     mcp_code: int | None = None,
+    mcp_data: bytes | None = None,
 ) -> FakeAioRpcError:
-    """Build a FakeAioRpcError, optionally carrying an MCP code in trailing metadata."""
-    trailing: tuple[tuple[str, str], ...] = ()
+    """Build a FakeAioRpcError, optionally carrying an MCP code and MCP error data in trailing metadata."""
+    trailing: list[tuple[str, str | bytes]] = []
     if mcp_code is not None:
-        trailing = ((errors.MCP_CODE_METADATA_KEY, str(mcp_code)),)
-    return FakeAioRpcError(code, details, trailing)
+        trailing.append((errors.MCP_CODE_METADATA_KEY, str(mcp_code)))
+    if mcp_data is not None:
+        trailing.append((errors.MCP_DATA_METADATA_KEY, mcp_data))
+    return FakeAioRpcError(code, details, tuple(trailing))
