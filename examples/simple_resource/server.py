@@ -24,9 +24,7 @@ async def get_user_profile(user: str) -> str:
     return f"Profile data for user: {user}"
 
 
-async def main():
-    address = "localhost:50052"
-    
+async def main(address: str = "localhost:50052") -> None:
     # 4. Start the gRPC Server using the context manager
     async with McpGrpcServer(mcp, address=address) as app:
         print(f"MCP gRPC Resource Server running at {address}")
