@@ -4,15 +4,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from unittest import IsolatedAsyncioTestCase
 
-import grpc
 from absl.testing import absltest
+import grpc
 from mcp.client.session import ClientSession
 from mcp.server.lowlevel.server import Server
 from mcp.shared.exceptions import MCPError
 import mcp.types as mcp_types
 
 from mcp_grpc_transport import GRPCClientDispatcher, McpGrpcServer
-
 from tests.helpers import find_free_port
 
 

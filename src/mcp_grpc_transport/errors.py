@@ -7,6 +7,7 @@ metadata under MCP_CODE_METADATA_KEY and read it back on the client.
 """
 
 import logging
+
 import grpc
 from mcp import types as mcp_types
 from mcp.shared.exceptions import MCPError

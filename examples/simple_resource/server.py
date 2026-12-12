@@ -1,7 +1,9 @@
 """Simple MCP gRPC Server example showcasing Resources."""
 
 import asyncio
+
 from mcp.server.mcpserver import MCPServer
+
 from mcp_grpc_transport import McpGrpcServer
 
 # 1. Initialize high-level MCPServer

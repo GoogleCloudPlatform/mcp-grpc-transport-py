@@ -1,21 +1,19 @@
 """Client-side gRPC transport for MCP."""
 
-import anyio
-import anyio.abc
 from collections.abc import Callable, Mapping
 import logging
 from typing import Any
 
+import anyio
+import anyio.abc
 import grpc
 from mcp.shared.dispatcher import CallOptions, Dispatcher, OnNotify, OnRequest
 from mcp.shared.exceptions import MCPError, NoBackChannelError
 from mcp.shared.transport_context import TransportContext
 import mcp.types as mcp_types
+from mcp_grpc_transport_proto import mcp_messages_pb2, mcp_pb2_grpc
 
-from mcp_grpc_transport import convert
-from mcp_grpc_transport import errors
-from mcp_grpc_transport_proto import mcp_messages_pb2
-from mcp_grpc_transport_proto import mcp_pb2_grpc
+from mcp_grpc_transport import convert, errors
 
 logger = logging.getLogger(__name__)
 
@@ -49,15 +47,14 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
             default_timeout: Fallback per-call timeout (seconds) used when a
                 request does not supply one via `CallOptions`.
         """
-        if channel is None and address is None:
-            raise ValueError("either `address` or `channel` is required")
-
         self.address = address
         self.external_channel = channel is not None
         self.default_timeout = default_timeout
 
         if channel is not None:
             self.channel = channel
+        elif address is None:
+            raise ValueError("either `address` or `channel` is required")
         elif credentials is not None:
             self.channel = grpc.aio.secure_channel(address, credentials, options=options)
         else:
@@ -133,7 +130,7 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
             try:
                 response_proto = await self.stub.ListTools(request_proto, timeout=timeout)
             except grpc.aio.AioRpcError as e:
-                raise errors.grpc_error_to_mcp_error(e, "Error during ListTools")
+                raise errors.grpc_error_to_mcp_error(e, "Error during ListTools") from e
             return convert.list_tools_result_proto_to_dict(response_proto)
 
         if method == "tools/call":
@@ -142,7 +139,7 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
                 response_proto = await self.stub.CallTool(request_proto, timeout=timeout)
             except grpc.aio.AioRpcError as e:
                 tool_name = params_dict.get("name", "<unknown>")
-                raise errors.grpc_error_to_mcp_error(e, f"Error during CallTool for tool {tool_name}")
+                raise errors.grpc_error_to_mcp_error(e, f"Error during CallTool for tool {tool_name}") from e
             return convert.call_tool_result_proto_to_dict(response_proto)
 
         if method == "resources/list":
@@ -151,7 +148,7 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
             try:
                 response_proto = await self.stub.ListResources(request_proto, timeout=timeout)
             except grpc.aio.AioRpcError as e:
-                raise errors.grpc_error_to_mcp_error(e, "Error during ListResources")
+                raise errors.grpc_error_to_mcp_error(e, "Error during ListResources") from e
             return convert.list_resources_result_proto_to_dict(response_proto)
 
         if method == "resources/templates/list":
@@ -160,7 +157,7 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
             try:
                 response_proto = await self.stub.ListResourceTemplates(request_proto, timeout=timeout)
             except grpc.aio.AioRpcError as e:
-                raise errors.grpc_error_to_mcp_error(e, "Error during ListResourceTemplates")
+                raise errors.grpc_error_to_mcp_error(e, "Error during ListResourceTemplates") from e
             return convert.list_resource_templates_result_proto_to_dict(response_proto)
 
         if method == "resources/read":
@@ -169,7 +166,7 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
                 response_proto = await self.stub.ReadResource(request_proto, timeout=timeout)
             except grpc.aio.AioRpcError as e:
                 uri = params_dict.get("uri", "<unknown>")
-                raise errors.grpc_error_to_mcp_error(e, f"Error during ReadResource for {uri}")
+                raise errors.grpc_error_to_mcp_error(e, f"Error during ReadResource for {uri}") from e
             return convert.read_resource_result_proto_to_dict(response_proto)
 
         raise MCPError(

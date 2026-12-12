@@ -6,7 +6,6 @@ from mcp.shared.exceptions import MCPError
 import mcp.types as mcp_types
 
 from mcp_grpc_transport import errors
-
 from tests.helpers import make_fake_aio_rpc_error
 
 

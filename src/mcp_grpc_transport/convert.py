@@ -12,11 +12,9 @@ the SDK produces and accepts (`model_validate(..., by_name=False)`).
 """
 
 import logging
-from typing import Any, Sequence
+from typing import Any
 
-from google.protobuf import json_format
-from google.protobuf import struct_pb2
-
+from google.protobuf import json_format, struct_pb2
 from mcp_grpc_transport_proto import mcp_messages_pb2
 
 logger = logging.getLogger(__name__)

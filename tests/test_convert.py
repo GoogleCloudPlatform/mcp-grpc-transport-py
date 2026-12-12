@@ -8,9 +8,9 @@ exercise round-trip fidelity and edge cases without going through Pydantic.
 
 from absl.testing import absltest
 from google.protobuf import struct_pb2
+from mcp_grpc_transport_proto import mcp_messages_pb2
 
 from mcp_grpc_transport import convert
-from mcp_grpc_transport_proto import mcp_messages_pb2
 
 
 class StructHelpersTest(absltest.TestCase):
