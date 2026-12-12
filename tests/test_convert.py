@@ -395,5 +395,61 @@ class CompletionTest(absltest.TestCase):
         self.assertEqual(convert.complete_result_proto_to_dict(proto), d)
 
 
+
+class OptionalFieldsTest(absltest.TestCase):
+    """`annotations`, `icons`, and `_meta` on each type that carries them."""
+
+    ANNOTATIONS = {"audience": ["user", "assistant"], "priority": 0.8, "lastModified": "2026-07-28T00:00:00Z"}
+    ICONS = [{"src": "https://example.com/icon.png", "theme": "light"}]
+    META = {"vendor.example/key": "value"}
+
+    def test_round_trip_on_each_carrier(self):
+        extras = {"annotations": self.ANNOTATIONS, "_meta": self.META}
+        cases = [
+            (
+                "resource",
+                convert.list_resources_result_dict_to_proto,
+                convert.list_resources_result_proto_to_dict,
+                {"resources": [{"uri": "file:///a", "name": "a", "icons": self.ICONS, **extras}]},
+            ),
+            (
+                "resource template",
+                convert.list_resource_templates_result_dict_to_proto,
+                convert.list_resource_templates_result_proto_to_dict,
+                {"resourceTemplates": [{"uriTemplate": "file:///{p}", "name": "t", "icons": self.ICONS, **extras}]},
+            ),
+            (
+                "prompt",
+                convert.list_prompts_result_dict_to_proto,
+                convert.list_prompts_result_proto_to_dict,
+                {"prompts": [{"name": "p", "icons": self.ICONS, "_meta": self.META}]},
+            ),
+            (
+                "resource contents",
+                convert.read_resource_result_dict_to_proto,
+                convert.read_resource_result_proto_to_dict,
+                {"contents": [{"uri": "file:///a", "text": "x", "_meta": self.META}]},
+            ),
+            (
+                "content blocks",
+                convert.call_tool_result_dict_to_proto,
+                convert.call_tool_result_proto_to_dict,
+                {
+                    "isError": False,
+                    "content": [
+                        {"type": "text", "text": "x", **extras},
+                        {"type": "image", "data": "aGk=", "mimeType": "image/png", **extras},
+                        {"type": "audio", "data": "aGk=", "mimeType": "audio/wav", **extras},
+                        {"type": "resource", "resource": {"uri": "file:///a", "text": "x"}, **extras},
+                        {"type": "resource_link", "uri": "file:///a", "name": "a", **extras},
+                    ],
+                },
+            ),
+        ]
+        for name, to_proto, to_dict, d in cases:
+            with self.subTest(name):
+                self.assertEqual(to_dict(to_proto(d)), d)
+
+
 if __name__ == "__main__":
     absltest.main()
