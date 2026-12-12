@@ -17,9 +17,7 @@ async def calculate_sum(a: float, b: float) -> float:
     return a + b
 
 
-async def main():
-    address = "localhost:50051"
-    
+async def main(address: str = "localhost:50051") -> None:
     # 3. Start the gRPC Server using the context manager, passing our MCPServer
     async with McpGrpcServer(mcp, address=address) as app:
         print(f"MCP gRPC Server running at {address}")
