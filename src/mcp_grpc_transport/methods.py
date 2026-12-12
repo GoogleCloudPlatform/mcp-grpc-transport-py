@@ -114,6 +114,15 @@ GET_PROMPT = MethodBinding(
     error_context=lambda params: f" for prompt {params.get('name', '<unknown>')}",
 )
 
+COMPLETE = MethodBinding(
+    method="completion/complete",
+    rpc="Complete",
+    params_to_request=convert.complete_params_dict_to_proto,
+    request_to_params=convert.complete_request_proto_to_params_dict,
+    result_to_response=convert.complete_result_dict_to_proto,
+    response_to_result=convert.complete_result_proto_to_dict,
+)
+
 BINDINGS: tuple[MethodBinding[Any, Any], ...] = (
     LIST_TOOLS,
     CALL_TOOL,
@@ -122,6 +131,7 @@ BINDINGS: tuple[MethodBinding[Any, Any], ...] = (
     READ_RESOURCE,
     LIST_PROMPTS,
     GET_PROMPT,
+    COMPLETE,
 )
 
 BY_METHOD: dict[str, MethodBinding[Any, Any]] = {binding.method: binding for binding in BINDINGS}
@@ -130,6 +140,7 @@ __all__ = [
     "BINDINGS",
     "BY_METHOD",
     "CALL_TOOL",
+    "COMPLETE",
     "GET_PROMPT",
     "LIST_PROMPTS",
     "LIST_RESOURCES",
