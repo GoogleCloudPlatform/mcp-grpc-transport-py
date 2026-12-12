@@ -12,17 +12,25 @@ from tests.helpers import make_fake_aio_rpc_error
 
 class McpErrorToGrpcStatusTest(absltest.TestCase):
 
-    def test_emits_trailing_metadata_for_known_codes(self):
-        err = MCPError(code=mcp_types.PARSE_ERROR, message="parse fail")
-        status, msg, metadata = errors.mcp_error_to_grpc_status(err)
-        self.assertEqual(status, grpc.StatusCode.INVALID_ARGUMENT)
-        self.assertEqual(msg, "parse fail")
-        self.assertEqual(metadata, ((errors.MCP_CODE_METADATA_KEY, str(mcp_types.PARSE_ERROR)),))
-
-        err = MCPError(code=mcp_types.METHOD_NOT_FOUND, message="no method")
-        status, _, metadata = errors.mcp_error_to_grpc_status(err)
-        self.assertEqual(status, grpc.StatusCode.UNIMPLEMENTED)
-        self.assertEqual(metadata, ((errors.MCP_CODE_METADATA_KEY, str(mcp_types.METHOD_NOT_FOUND)),))
+    def test_status_and_metadata_for_each_mapped_code(self):
+        expected = {
+            mcp_types.PARSE_ERROR: grpc.StatusCode.INVALID_ARGUMENT,
+            mcp_types.INVALID_REQUEST: grpc.StatusCode.INVALID_ARGUMENT,
+            mcp_types.INVALID_PARAMS: grpc.StatusCode.INVALID_ARGUMENT,
+            mcp_types.METHOD_NOT_FOUND: grpc.StatusCode.UNIMPLEMENTED,
+            mcp_types.INTERNAL_ERROR: grpc.StatusCode.INTERNAL,
+            mcp_types.HEADER_MISMATCH: grpc.StatusCode.INVALID_ARGUMENT,
+            mcp_types.MISSING_REQUIRED_CLIENT_CAPABILITY: grpc.StatusCode.FAILED_PRECONDITION,
+            mcp_types.UNSUPPORTED_PROTOCOL_VERSION: grpc.StatusCode.UNIMPLEMENTED,
+            mcp_types.REQUEST_TIMEOUT: grpc.StatusCode.DEADLINE_EXCEEDED,
+            mcp_types.CONNECTION_CLOSED: grpc.StatusCode.UNAVAILABLE,
+        }
+        for code, expected_status in expected.items():
+            with self.subTest(code=code):
+                status, msg, metadata = errors.mcp_error_to_grpc_status(MCPError(code=code, message="text"))
+                self.assertEqual(status, expected_status)
+                self.assertEqual(msg, "text")
+                self.assertEqual(metadata, ((errors.MCP_CODE_METADATA_KEY, str(code)),))
 
     def test_unknown_code_falls_back_to_internal_but_preserves_in_metadata(self):
         err = MCPError(code=-12345, message="custom")
