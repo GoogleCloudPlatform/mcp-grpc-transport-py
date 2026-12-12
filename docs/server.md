@@ -37,6 +37,7 @@ Implements the V2 SDK's `Dispatcher` protocol. It registers the SDK's `on_reques
 1.  **RPC Arrival:** A client makes a gRPC call (e.g. `ListTools`).
 2.  **Servicer Handling:** `McpServicer._handle_rpc` converts the request message to a params dictionary with the binding from `methods.py`.
 3.  **Dispatcher Call:** The servicer calls `_on_request()` on the dispatcher's registered callback.
-4.  **SDK Dispatch:** The SDK function `serve_one` validates the params and runs the handler registered on the `MCPServer`/`Server` class.
-5.  **SDK Validation:** The SDK validates the handler result and returns it as a wire dictionary.
-6.  **Protobuf Serialization:** The servicer converts the result dictionary to the Protobuf response message and returns it.
+4.  **Envelope Validation:** The SDK function `classify_inbound_request` checks the protocol version and the client capabilities in `_meta`. A request without them gets `INVALID_PARAMS`. An unsupported protocol version gets `UNSUPPORTED_PROTOCOL_VERSION` with the supported versions.
+5.  **SDK Dispatch:** The SDK function `serve_one` validates the params and runs the handler registered on the `MCPServer`/`Server` class.
+6.  **SDK Validation:** The SDK validates the handler result and returns it as a wire dictionary.
+7.  **Protobuf Serialization:** The servicer converts the result dictionary to the Protobuf response message and returns it.
