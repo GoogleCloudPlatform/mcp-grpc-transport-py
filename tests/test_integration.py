@@ -1,4 +1,4 @@
-"""Loopback integration tests using McpGrpcServer and GRPCClientDispatcher."""
+"""Loopback integration tests using McpGrpcServer and grpc_client_session."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -6,12 +6,12 @@ from unittest import IsolatedAsyncioTestCase
 
 from absl.testing import absltest
 import grpc
-from mcp.client.session import ClientSession
 from mcp.server.lowlevel.server import Server
 from mcp.shared.exceptions import MCPError
 import mcp.types as mcp_types
+from mcp_types.version import LATEST_MODERN_VERSION
 
-from mcp_grpc_transport import GRPCClientDispatcher, McpGrpcServer
+from mcp_grpc_transport import McpGrpcServer, grpc_client_session
 from tests.helpers import find_free_port
 
 
@@ -63,9 +63,8 @@ class IntegrationTest(absltest.TestCase, IsolatedAsyncioTestCase):
 
         server = Server("test-server", on_list_tools=list_tools, on_call_tool=call_tool)
 
-        async with run_server(server, self.address) as address:
-            dispatcher = GRPCClientDispatcher(address)
-            async with ClientSession(dispatcher=dispatcher) as session:
+        async with run_server(server, self.address):
+            async with grpc_client_session(self.address) as session:
                 tools = await session.list_tools()
                 self.assertLen(tools.tools, 1)
                 self.assertEqual(tools.tools[0].name, "add")
@@ -98,9 +97,8 @@ class IntegrationTest(absltest.TestCase, IsolatedAsyncioTestCase):
             "test-server", on_list_resources=list_resources, on_read_resource=read_resource
         )
 
-        async with run_server(server, self.address) as address:
-            dispatcher = GRPCClientDispatcher(address)
-            async with ClientSession(dispatcher=dispatcher) as session:
+        async with run_server(server, self.address):
+            async with grpc_client_session(self.address) as session:
                 resources = await session.list_resources()
                 self.assertLen(resources.resources, 1)
                 self.assertEqual(resources.resources[0].name, "data")
@@ -123,9 +121,8 @@ class IntegrationTest(absltest.TestCase, IsolatedAsyncioTestCase):
 
         server = Server("test-server", on_list_resource_templates=list_resource_templates)
 
-        async with run_server(server, self.address) as address:
-            dispatcher = GRPCClientDispatcher(address)
-            async with ClientSession(dispatcher=dispatcher) as session:
+        async with run_server(server, self.address):
+            async with grpc_client_session(self.address) as session:
                 templates = await session.list_resource_templates()
                 self.assertLen(templates.resource_templates, 1)
                 self.assertEqual(templates.resource_templates[0].name, "template")
@@ -154,9 +151,8 @@ class IntegrationTest(absltest.TestCase, IsolatedAsyncioTestCase):
 
         server = Server("test-server", on_list_prompts=list_prompts, on_get_prompt=get_prompt)
 
-        async with run_server(server, self.address) as address:
-            dispatcher = GRPCClientDispatcher(address)
-            async with ClientSession(dispatcher=dispatcher) as session:
+        async with run_server(server, self.address):
+            async with grpc_client_session(self.address) as session:
                 prompts = await session.list_prompts()
                 self.assertLen(prompts.prompts, 1)
                 self.assertEqual(prompts.prompts[0].name, "greet")
@@ -176,15 +172,39 @@ class IntegrationTest(absltest.TestCase, IsolatedAsyncioTestCase):
 
         server = Server("test-server", on_completion=complete)
 
-        async with run_server(server, self.address) as address:
-            dispatcher = GRPCClientDispatcher(address)
-            async with ClientSession(dispatcher=dispatcher) as session:
+        async with run_server(server, self.address):
+            async with grpc_client_session(self.address) as session:
                 result = await session.complete(
                     mcp_types.PromptReference(type="ref/prompt", name="greet"),
                     {"name": "who", "value": "g"},
                 )
                 self.assertEqual(result.completion.values, ["gRPC", "gateway"])
                 self.assertEqual(result.completion.total, 2)
+
+    async def test_session_uses_the_modern_protocol_without_a_handshake(self):
+        """Requests carry the protocol version and the client identity; results carry the server identity."""
+        seen: dict[str, object] = {}
+
+        async def list_tools(ctx, params):
+            seen["protocol_version"] = ctx.protocol_version
+            seen["client_info"] = (ctx.meta or {}).get(mcp_types.CLIENT_INFO_META_KEY)
+            return mcp_types.ListToolsResult(tools=[])
+
+        server = Server("identity-server", version="1.2.3", on_list_tools=list_tools)
+        client_info = mcp_types.Implementation(name="identity-client", version="4.5.6")
+
+        async with run_server(server, self.address):
+            async with grpc_client_session(self.address, client_info=client_info) as session:
+                self.assertEqual(session.protocol_version, LATEST_MODERN_VERSION)
+                tools = await session.list_tools()
+
+        self.assertEqual(seen["protocol_version"], LATEST_MODERN_VERSION)
+        self.assertEqual(seen["client_info"], {"name": "identity-client", "version": "4.5.6"})
+        self.assertEqual(tools.result_type, "complete")
+        self.assertEqual(
+            tools.meta[mcp_types.SERVER_INFO_META_KEY],
+            {"name": "identity-server", "version": "1.2.3"},
+        )
 
     async def test_error_propagation_preserves_mcp_code(self):
         async def list_tools(ctx, params):
@@ -199,9 +219,8 @@ class IntegrationTest(absltest.TestCase, IsolatedAsyncioTestCase):
 
         server = Server("test-server", on_list_tools=list_tools, on_call_tool=call_tool)
 
-        async with run_server(server, self.address) as address:
-            dispatcher = GRPCClientDispatcher(address)
-            async with ClientSession(dispatcher=dispatcher) as session:
+        async with run_server(server, self.address):
+            async with grpc_client_session(self.address) as session:
                 with self.assertRaises(MCPError) as cm:
                     await session.call_tool("fail", {})
 
@@ -224,8 +243,7 @@ class IntegrationTest(absltest.TestCase, IsolatedAsyncioTestCase):
             return text
 
         async with McpGrpcServer(mcp, address=self.address):
-            dispatcher = GRPCClientDispatcher(self.address)
-            async with ClientSession(dispatcher=dispatcher) as session:
+            async with grpc_client_session(self.address) as session:
                 tools = await session.list_tools()
                 self.assertTrue(any(t.name == "echo" for t in tools.tools))
 
@@ -247,15 +265,13 @@ class IntegrationTest(absltest.TestCase, IsolatedAsyncioTestCase):
         try:
             # 1. Runner active: handlers are registered on the servicer.
             async with app:
-                dispatcher = GRPCClientDispatcher(self.address)
-                async with ClientSession(dispatcher=dispatcher) as session:
+                async with grpc_client_session(self.address) as session:
                     tools = await session.list_tools()
                     self.assertLen(tools.tools, 0)
 
             # 2. Exited McpGrpcServer context: GRPCServerDispatcher.run's finally
             # block clears the servicer handlers, but the gRPC server is still running.
-            dispatcher2 = GRPCClientDispatcher(self.address)
-            async with ClientSession(dispatcher=dispatcher2) as session2:
+            async with grpc_client_session(self.address) as session2:
                 # This call should be rejected by the servicer with UNAVAILABLE.
                 with self.assertRaises(MCPError) as cm:
                     await session2.list_tools()

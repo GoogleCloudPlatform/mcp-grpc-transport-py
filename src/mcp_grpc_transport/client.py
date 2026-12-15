@@ -1,17 +1,20 @@
 """Client-side gRPC transport for MCP."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
 import logging
 from typing import Any
 
 import anyio
 import anyio.abc
 import grpc
+from mcp.client.session import ClientSession
 from mcp.shared.dispatcher import CallOptions, Dispatcher, OnNotify, OnRequest
 from mcp.shared.exceptions import MCPError, NoBackChannelError
 from mcp.shared.transport_context import TransportContext
 import mcp.types as mcp_types
 from mcp_grpc_transport_proto import mcp_pb2_grpc
+from mcp_types.version import LATEST_MODERN_VERSION
 
 from mcp_grpc_transport import errors, methods
 
@@ -146,3 +149,84 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
         Unary gRPC has no backchannel; notifications are not supported.
         """
         raise NoBackChannelError(method)
+
+
+def adopt_modern_protocol(
+    session: ClientSession,
+    *,
+    server_capabilities: mcp_types.ServerCapabilities | None = None,
+    instructions: str | None = None,
+) -> mcp_types.DiscoverResult:
+    """Make `session` use the newest per-request protocol version, without a handshake.
+
+    After this call, each request carries the protocol version, the client
+    information, and the client capabilities in `_meta`.
+
+    The `Mcp` gRPC service has no RPC for `server/discover`, so the session
+    gets a configured `DiscoverResult` and not one from the server.
+
+    Args:
+        session: A `ClientSession` that uses a `GRPCClientDispatcher`.
+        server_capabilities: The capabilities that `session.server_capabilities`
+            reports. The default is the set of capabilities that the gRPC
+            service can carry: tools, resources, prompts, and completions.
+        instructions: The text that `session.instructions` reports.
+
+    Returns:
+        The `DiscoverResult` that the session now holds.
+    """
+    if server_capabilities is None:
+        server_capabilities = mcp_types.ServerCapabilities(
+            tools=mcp_types.ToolsCapability(),
+            resources=mcp_types.ResourcesCapability(),
+            prompts=mcp_types.PromptsCapability(),
+            completions=mcp_types.CompletionsCapability(),
+        )
+    result = mcp_types.DiscoverResult(
+        supported_versions=[LATEST_MODERN_VERSION],
+        capabilities=server_capabilities,
+        instructions=instructions,
+    )
+    session.adopt(result)
+    return result
+
+
+@asynccontextmanager
+async def grpc_client_session(
+    address: str | None = None,
+    *,
+    channel: grpc.aio.Channel | None = None,
+    credentials: grpc.ChannelCredentials | None = None,
+    options: list[tuple[str, int | str]] | None = None,
+    default_timeout: float | None = None,
+    server_capabilities: mcp_types.ServerCapabilities | None = None,
+    instructions: str | None = None,
+    **session_kwargs: Any,
+) -> AsyncIterator[ClientSession]:
+    """Open an SDK `ClientSession` over gRPC that is ready for requests.
+
+    This is the usual way to connect. It builds a `GRPCClientDispatcher`,
+    enters a `ClientSession` on it, and calls `adopt_modern_protocol`.
+
+    Args:
+        address: Target endpoint, for example "localhost:50051". Necessary
+            when `channel` is not given.
+        channel: An existing `grpc.aio.Channel`. The caller closes it.
+        credentials: Channel credentials for a secure connection.
+        options: gRPC channel options.
+        default_timeout: Timeout in seconds for requests that set none.
+        server_capabilities: See `adopt_modern_protocol`.
+        instructions: See `adopt_modern_protocol`.
+        **session_kwargs: Other `ClientSession` arguments, for example
+            `client_info` or `elicitation_callback`.
+    """
+    dispatcher = GRPCClientDispatcher(
+        address,
+        channel,
+        credentials=credentials,
+        options=options,
+        default_timeout=default_timeout,
+    )
+    async with ClientSession(dispatcher=dispatcher, **session_kwargs) as session:
+        adopt_modern_protocol(session, server_capabilities=server_capabilities, instructions=instructions)
+        yield session

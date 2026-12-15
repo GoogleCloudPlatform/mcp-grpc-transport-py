@@ -24,12 +24,20 @@ This package requires the following core dependencies:
 
 ## Quick Start
 
-Setting up the gRPC transport involves defining your server using the SDK's high-level `MCPServer` and connecting to it via `GRPCClientDispatcher` plugged into the `ClientSession`.
+Define your server with the SDK `MCPServer` and serve it with `McpGrpcServer`. Connect with `grpc_client_session`, which gives an SDK `ClientSession`.
+
+```python
+from mcp_grpc_transport import grpc_client_session
+
+async with grpc_client_session("localhost:50051") as session:
+    tools = await session.list_tools()
+    result = await session.call_tool("calculate_sum", {"a": 10, "b": 20})
+```
 
 *   **Server Setup:** See [examples/simple_tool/server.py](examples/simple_tool/server.py) for a complete standalone server example.
-*   **Client Setup:** See [examples/simple_tool/client.py](examples/simple_tool/client.py) to see how the client session connects and calls tools.
+*   **Client Setup:** See [examples/simple_tool/client.py](examples/simple_tool/client.py) for a complete client example.
 
-> **No MCP initialize handshake.** This transport intentionally skips the MCP initialize / capability-negotiation step. Do **not** call `await session.initialize()` on a `ClientSession` bound to `GRPCClientDispatcher`; invoke tool/resource methods directly. Notifications (`session.send_notification`) are not supported either.
+> **No MCP initialize handshake.** The session uses MCP protocol version `2026-07-28`. Each request carries the protocol version and the client capabilities. Do **not** call `await session.initialize()` or `await session.discover()`. Notifications (`session.send_notification`) are not supported.
 
 Refer to the [Examples](#examples) section below on how to run them.
 
