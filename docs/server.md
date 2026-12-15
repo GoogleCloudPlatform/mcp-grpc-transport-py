@@ -1,5 +1,7 @@
 # Server Architecture
 
+For the wire rules, see [binding.md](binding.md).
+
 The `mcp-grpc-transport` server-side architecture provides a stateless, unary gRPC-based implementation of the Model Context Protocol (MCP) server transport, integrating seamlessly with the Python SDK V2.
 
 ```mermaid

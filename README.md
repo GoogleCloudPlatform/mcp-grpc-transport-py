@@ -19,6 +19,12 @@ This package requires the following core dependencies:
 *   **SDK Integration:** Connects to the SDK `ClientSession`, `MCPServer`, and `Server` through the SDK dispatcher interface. The SDK validates all requests and results.
 *   **Dual Server Support:** Works with both the high-level `MCPServer` (via decorators like `@mcp.tool()`) and the low-level `Server` API.
 *   **Managed & Unmanaged Lifecycles:** Allows embedding the gRPC server inside your existing gRPC application (unmanaged mode) or running it standalone (managed mode).
+*   **MCP 2026-07-28:** Tools, resources, resource templates, prompts, completion, and multi round-trip requests (elicitation, sampling, roots).
+*   **gRPC Features:** TLS credentials, call metadata, deadlines, cancellation, interceptors, and optional health checking and reflection.
+
+## Limits
+
+The Protobuf service has no RPC for discovery, pagination, or notifications from the server. [docs/binding.md](docs/binding.md#9-limits-of-proto-020) lists all limits and the behaviour of this package for each limit.
 
 ---
 
@@ -67,6 +73,7 @@ To run any example:
 
 ## Documentation
 
+*   For the wire rules and the limits of the transport, see [docs/binding.md](docs/binding.md).
 *   For details on the client-side design, see [docs/client.md](docs/client.md).
 *   For details on the server-side design, see [docs/server.md](docs/server.md).
 *   For developer guidelines, see [AGENTS.md](AGENTS.md).
