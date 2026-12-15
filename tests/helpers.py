@@ -1,7 +1,7 @@
 """Shared test helpers (replaces the previous pytest conftest.py)."""
 
-import socket
 from contextlib import closing
+import socket
 
 import grpc
 
