@@ -10,19 +10,18 @@ import anyio.abc
 from google.protobuf.message import Message
 import grpc
 from mcp.server import MCPServer, Server
-from mcp.server.runner import (
-    CLIENT_CAPABILITIES_META_KEY,
-    CLIENT_INFO_META_KEY,
-    LATEST_HANDSHAKE_VERSION,
-    PROTOCOL_VERSION_META_KEY,
-    Connection,
-    _NoServerRequestsDispatchContext,
-    serve_one,
-)
+from mcp.server.connection import Connection
+from mcp.server.runner import serve_one
 from mcp.shared.dispatcher import CallOptions, DispatchContext, Dispatcher, OnNotify, OnRequest
 from mcp.shared.exceptions import MCPError, NoBackChannelError
 from mcp.shared.transport_context import TransportContext
-from mcp.types import RequestId
+from mcp.types import (
+    CLIENT_CAPABILITIES_META_KEY,
+    CLIENT_INFO_META_KEY,
+    PROTOCOL_VERSION_META_KEY,
+    RequestId,
+)
+from mcp_types.version import LATEST_HANDSHAKE_VERSION
 
 from mcp_grpc_transport import convert
 from mcp_grpc_transport import errors
@@ -47,7 +46,7 @@ def grpc_on_request(server: Server[Any], lifespan_state: Any) -> OnRequest:
         )
         return await serve_one(
             server,
-            _NoServerRequestsDispatchContext(dctx),
+            dctx,
             method,
             params,
             connection=connection,
@@ -55,6 +54,18 @@ def grpc_on_request(server: Server[Any], lifespan_state: Any) -> OnRequest:
         )
 
     return handle
+
+
+def _lowlevel_server(mcp_server: Server[Any] | MCPServer) -> Server[Any]:
+    """Return the low-level `Server` that the SDK runner needs.
+
+    SDK 2.3.0 has no public accessor on `MCPServer`, so this function is the
+    only place that reads the private attribute.
+    """
+    if isinstance(mcp_server, MCPServer):
+        return mcp_server._lowlevel_server
+    return mcp_server
+
 
 # Default grace period for managed gRPC server shutdown. None would mean
 # immediate termination, which kills in-flight RPCs; 5s gives them a chance
@@ -297,12 +308,7 @@ class McpGrpcServer:
         credentials: grpc.ServerCredentials | None = None,
         options: list[tuple[str, int | str]] | None = None,
     ):
-        # MCPServer is the high-level public type but ServerRunner needs the
-        # low-level Server; extract via the documented helper when present.
-        if isinstance(mcp_server, MCPServer):
-            self.mcp_server = mcp_server._lowlevel_server
-        else:
-            self.mcp_server = mcp_server
+        self.mcp_server = _lowlevel_server(mcp_server)
         self.address = address
         self.credentials = credentials
 
