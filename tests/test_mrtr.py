@@ -107,5 +107,50 @@ class ElicitationResponseTest(absltest.TestCase):
         self.assertEqual(_params_round_trip(responses), responses)
 
 
+
+class SamplingAndRootsTest(absltest.TestCase):
+
+    def test_sampling_request_round_trip(self):
+        requests = {
+            "summarize": {
+                "method": "sampling/createMessage",
+                "params": {
+                    "messages": [
+                        {"role": "user", "content": {"type": "text", "text": "Summarize this"}},
+                        {"role": "assistant", "content": {"type": "image", "data": "aGk=", "mimeType": "image/png"}},
+                    ],
+                    "modelPreferences": {"hints": [{"name": "small"}], "speedPriority": 0.8, "costPriority": 0.2},
+                    "systemPrompt": "Be brief",
+                    "includeContext": "thisServer",
+                    "temperature": 0.7,
+                    "maxTokens": 256,
+                    "stopSequences": ["END"],
+                },
+            }
+        }
+        self.assertEqual(_result_round_trip(requests), requests)
+
+    def test_sampling_request_with_tools_raises(self):
+        params = {"messages": [], "maxTokens": 1, "tools": [{"name": "t", "inputSchema": {"type": "object"}}]}
+        with self.assertRaisesRegex(ValueError, "with tools cannot be sent"):
+            _result_round_trip({"q": {"method": "sampling/createMessage", "params": params}})
+
+    def test_roots_request_round_trip(self):
+        requests = {"roots": {"method": "roots/list"}}
+        self.assertEqual(_result_round_trip(requests), requests)
+
+    def test_sampling_and_roots_response_round_trip(self):
+        responses = {
+            "summarize": {
+                "role": "assistant",
+                "content": {"type": "text", "text": "Short summary"},
+                "model": "small-1",
+                "stopReason": "endTurn",
+            },
+            "roots": {"roots": [{"uri": "file:///repo", "name": "Repository"}, {"uri": "file:///tmp"}]},
+        }
+        self.assertEqual(_params_round_trip(responses), responses)
+
+
 if __name__ == "__main__":
     absltest.main()
