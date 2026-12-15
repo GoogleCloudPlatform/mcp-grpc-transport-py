@@ -167,6 +167,25 @@ class IntegrationTest(absltest.TestCase, IsolatedAsyncioTestCase):
                 self.assertEqual(prompt.messages[0].role, "user")
                 self.assertEqual(prompt.messages[0].content.text, "Hello gRPC")
 
+    async def test_completion_round_trip(self):
+        async def complete(ctx, params):
+            self.assertEqual(params.ref.name, "greet")
+            candidates = ["gRPC", "gateway", "HTTP"]
+            values = [c for c in candidates if c.startswith(params.argument.value)]
+            return mcp_types.CompleteResult(completion=mcp_types.Completion(values=values, total=len(values)))
+
+        server = Server("test-server", on_completion=complete)
+
+        async with run_server(server, self.address) as address:
+            dispatcher = GRPCClientDispatcher(address)
+            async with ClientSession(dispatcher=dispatcher) as session:
+                result = await session.complete(
+                    mcp_types.PromptReference(type="ref/prompt", name="greet"),
+                    {"name": "who", "value": "g"},
+                )
+                self.assertEqual(result.completion.values, ["gRPC", "gateway"])
+                self.assertEqual(result.completion.total, 2)
+
     async def test_error_propagation_preserves_mcp_code(self):
         async def list_tools(ctx, params):
             return mcp_types.ListToolsResult(

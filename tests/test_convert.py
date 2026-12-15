@@ -317,5 +317,38 @@ class PromptsTest(absltest.TestCase):
             )
 
 
+
+class CompletionTest(absltest.TestCase):
+
+    def test_params_round_trip_for_each_reference_type(self):
+        cases = {
+            "prompt reference with context": {
+                "ref": {"type": "ref/prompt", "name": "review", "title": "Code review"},
+                "argument": {"name": "style", "value": "go"},
+                "context": {"arguments": {"language": "go"}},
+                "_meta": {"trace": "t1"},
+            },
+            "resource reference without context": {
+                "ref": {"type": "ref/resource", "uri": "file:///{path}"},
+                "argument": {"name": "path", "value": "src/"},
+            },
+        }
+        for name, d in cases.items():
+            with self.subTest(name):
+                proto = convert.complete_params_dict_to_proto(d)
+                self.assertEqual(convert.complete_request_proto_to_params_dict(proto), d)
+
+    def test_result_round_trip_keeps_a_total_of_zero(self):
+        d = {"completion": {"values": [], "total": 0}}
+        proto = convert.complete_result_dict_to_proto(d)
+        self.assertTrue(proto.HasField("total_matches"))
+        self.assertEqual(convert.complete_result_proto_to_dict(proto), d)
+
+    def test_result_round_trip_with_more_values(self):
+        d = {"completion": {"values": ["golang", "google"], "total": 12, "hasMore": True}}
+        proto = convert.complete_result_dict_to_proto(d)
+        self.assertEqual(convert.complete_result_proto_to_dict(proto), d)
+
+
 if __name__ == "__main__":
     absltest.main()
