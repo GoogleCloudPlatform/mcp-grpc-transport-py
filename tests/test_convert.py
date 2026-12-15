@@ -78,6 +78,51 @@ class ListToolsTest(absltest.TestCase):
         self.assertEqual(d, {"tools": [{"name": "t", "inputSchema": {"type": "object"}}]})
 
 
+    def test_annotations_icons_and_meta_round_trip(self):
+        d = {
+            "tools": [
+                {
+                    "name": "delete_file",
+                    "inputSchema": {"type": "object"},
+                    "annotations": {
+                        "title": "Delete a file",
+                        "readOnlyHint": False,
+                        "destructiveHint": True,
+                        "idempotentHint": True,
+                        "openWorldHint": False,
+                    },
+                    "icons": [
+                        {
+                            "src": "https://example.com/dark.png",
+                            "mimeType": "image/png",
+                            "sizes": ["48x48"],
+                            "theme": "dark",
+                        },
+                        {"src": "https://example.com/any.svg"},
+                    ],
+                    "_meta": {"vendor.example/tier": "beta"},
+                },
+            ],
+        }
+        proto = convert.list_tools_result_dict_to_proto(d)
+        self.assertEqual(convert.list_tools_result_proto_to_dict(proto), d)
+
+    def test_absent_tool_hints_become_the_specification_defaults(self):
+        """Proto bools have no presence; `destructiveHint` and `openWorldHint` default to true in MCP."""
+        d = {"tools": [{"name": "t", "inputSchema": {"type": "object"}, "annotations": {"title": "T"}}]}
+        proto = convert.list_tools_result_dict_to_proto(d)
+        self.assertEqual(
+            convert.list_tools_result_proto_to_dict(proto)["tools"][0]["annotations"],
+            {
+                "title": "T",
+                "readOnlyHint": False,
+                "destructiveHint": True,
+                "idempotentHint": False,
+                "openWorldHint": True,
+            },
+        )
+
+
 class CallToolParamsTest(absltest.TestCase):
 
     def test_round_trip(self):
