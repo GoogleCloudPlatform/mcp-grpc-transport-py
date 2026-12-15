@@ -44,7 +44,7 @@ def dict_to_struct(d: dict[str, Any] | None) -> struct_pb2.Struct:
 _MAX_EXACT_INT = 2**53
 
 
-def _integral_floats_to_int(value: Any) -> Any:
+def integral_floats_to_int(value: Any) -> Any:
     """Return `value` with each integral float replaced by an int, recursively.
 
     JSON has one number type and `Struct` stores it as a 64-bit float, so the
@@ -56,19 +56,19 @@ def _integral_floats_to_int(value: Any) -> Any:
             return int(value)
         return value
     if isinstance(value, dict):
-        return {key: _integral_floats_to_int(item) for key, item in cast(dict[str, Any], value).items()}
+        return {key: integral_floats_to_int(item) for key, item in cast(dict[str, Any], value).items()}
     if isinstance(value, list):
-        return [_integral_floats_to_int(item) for item in cast(list[Any], value)]
+        return [integral_floats_to_int(item) for item in cast(list[Any], value)]
     return value
 
 
 def struct_to_dict(struct: struct_pb2.Struct) -> dict[str, Any]:
     """Convert a Protobuf Struct message to a dictionary.
 
-    Integral numbers read as `int`. See `_integral_floats_to_int`.
+    Integral numbers read as `int`. See `integral_floats_to_int`.
     """
     try:
-        return _integral_floats_to_int(json_format.MessageToDict(struct))
+        return integral_floats_to_int(json_format.MessageToDict(struct))
     except json_format.ParseError:
         logger.exception("Failed to convert Struct to dict")
         raise
