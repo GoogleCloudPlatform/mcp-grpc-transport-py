@@ -16,7 +16,7 @@ import mcp.types as mcp_types
 from mcp_grpc_transport_proto import mcp_pb2_grpc
 from mcp_types.version import LATEST_MODERN_VERSION
 
-from mcp_grpc_transport import errors, methods
+from mcp_grpc_transport import convert, errors, methods
 
 logger = logging.getLogger(__name__)
 
@@ -114,14 +114,17 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
                 return t
         return self.default_timeout
 
-    def _call_metadata(self, opts: CallOptions | None) -> tuple[tuple[str, str | bytes], ...]:
+    def _call_metadata(
+        self, opts: CallOptions | None, params: Mapping[str, Any]
+    ) -> tuple[tuple[str, str | bytes], ...]:
         """Return the gRPC metadata for one call.
 
         The fixed entries come first. Then come the transport headers that
         the SDK attached to the request: the protocol version, the method,
         and the name of the tool, prompt, or resource. HTTP transports send
         them as HTTP headers; here they travel as gRPC metadata, so a proxy
-        or an interceptor can read them without the message body.
+        or an interceptor can read them without the message body. The trace
+        context of `_meta` comes last, unless an entry with that name exists.
         """
         entries = list(self.metadata)
         headers = opts.get("headers", {}) if opts is not None else {}
@@ -131,6 +134,8 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
                 entries.append((name.lower(), value))
             else:
                 logger.debug("Not sending header %s as gRPC metadata: the value is not printable ASCII", name)
+        present = {name for name, _ in entries}
+        entries.extend(entry for entry in convert.trace_context_from_meta(params) if entry[0] not in present)
         return tuple(entries)
 
     async def send_raw_request(
@@ -170,7 +175,7 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
             response_proto = await rpc(
                 request_proto,
                 timeout=timeout,
-                metadata=self._call_metadata(opts),
+                metadata=self._call_metadata(opts, params_dict),
                 wait_for_ready=self.wait_for_ready,
                 compression=self.compression,
             )
