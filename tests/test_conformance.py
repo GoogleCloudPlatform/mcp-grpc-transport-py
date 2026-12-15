@@ -43,6 +43,31 @@ async def running_pair(
             tg.cancel_scope.cancel()
 
 
+class _BlockingHandler:
+    """Server `on_request` that never returns; it records how the transport stops it."""
+
+    def __init__(self) -> None:
+        self.started = anyio.Event()
+        self.cancelled = anyio.Event()
+        self.cancel_requested = anyio.Event()
+
+    async def __call__(self, ctx: Any, method: str, params: Any) -> dict[str, Any]:
+        self.cancel_requested = ctx.cancel_requested
+        self.started.set()
+        try:
+            await anyio.Event().wait()
+        except anyio.get_cancelled_exc_class():
+            self.cancelled.set()
+            raise
+        return {}
+
+    async def wait_until_stopped(self) -> None:
+        """Wait until the handler task is cancelled and its context reports the cancellation."""
+        with anyio.fail_after(5):
+            await self.cancelled.wait()
+            await self.cancel_requested.wait()
+
+
 class DispatcherConformanceTest(absltest.TestCase, IsolatedAsyncioTestCase):
     """Async tests share a fresh client/server dispatcher pair per case.
 
@@ -162,23 +187,37 @@ class DispatcherConformanceTest(absltest.TestCase, IsolatedAsyncioTestCase):
             with self.assertRaises(NoBackChannelError):
                 await self.client_dispatcher.notify("notifications/roots/list_changed", {}, {})
 
-    async def test_send_raw_request_timeout(self):
-        async def on_request(ctx, method, params):
-            # Sleep longer than the client's 0.1s timeout so the deadline fires.
-            await anyio.sleep(1.0)
-            return {"tools": []}
+    async def test_expired_deadline_gives_request_timeout_and_cancels_the_handler(self):
+        handler = _BlockingHandler()
 
         async def on_notify(ctx, m, p):
             pass
 
         async with running_pair(
             self.client_dispatcher, self.server_dispatcher,
-            server_on_request=on_request, server_on_notify=on_notify,
+            server_on_request=handler, server_on_notify=on_notify,
         ):
             with self.assertRaises(MCPError) as cm:
                 await self.client_dispatcher.send_raw_request("tools/list", {}, {"timeout": 0.1})
+            await handler.wait_until_stopped()
 
         self.assertEqual(cm.exception.error.code, mcp_types.REQUEST_TIMEOUT)
+
+    async def test_client_cancellation_cancels_the_handler(self):
+        handler = _BlockingHandler()
+
+        async def on_notify(ctx, m, p):
+            pass
+
+        async with running_pair(
+            self.client_dispatcher, self.server_dispatcher,
+            server_on_request=handler, server_on_notify=on_notify,
+        ):
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(self.client_dispatcher.send_raw_request, "tools/list", {})
+                await handler.started.wait()
+                tg.cancel_scope.cancel()
+            await handler.wait_until_stopped()
 
     async def test_meta_round_trips_to_server(self):
         """`_meta` supplied on the client must reach the server's handler params."""

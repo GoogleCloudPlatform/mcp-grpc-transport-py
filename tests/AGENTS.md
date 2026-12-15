@@ -20,7 +20,7 @@ Guidelines for writing and running tests in this repository.
 *   **Type Safety over `type: ignore`:** Do not use `# type: ignore` to suppress type warnings. Use explicit typing or `assertIsInstance` to narrow types.
 *   **Keep Tests Fast & Deterministic:**
     *   Avoid fixed sleep durations to wait for asynchronous conditions. Use `anyio.Event` or stream signalling.
-    *   The one accepted exception is the timeout test in `test_conformance.py`, where a sleep is the point of the test.
+    *   For a test that needs a handler that does not return, wait on an `anyio.Event` and let the transport cancel it (see `_BlockingHandler` in `test_conformance.py`).
 
 ---
 
