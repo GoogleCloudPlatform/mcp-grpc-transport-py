@@ -543,7 +543,7 @@ wheels = [
 
 [[package]]
 name = "mcp-grpc-transport"
-version = "0.0.1"
+version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "grpcio" },
