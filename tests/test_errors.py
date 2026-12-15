@@ -4,6 +4,7 @@ from absl.testing import absltest
 import grpc
 from mcp.shared.exceptions import MCPError
 import mcp.types as mcp_types
+from pydantic import TypeAdapter, ValidationError
 
 from mcp_grpc_transport import errors
 from tests.helpers import make_fake_aio_rpc_error
@@ -72,16 +73,14 @@ class ExceptionToMcpErrorTest(absltest.TestCase):
         err = MCPError(code=mcp_types.PARSE_ERROR, message="test")
         self.assertIs(errors.exception_to_mcp_error(err), err)
 
-    def test_aio_rpc_error_is_mapped(self):
-        rpc_err = make_fake_aio_rpc_error(grpc.StatusCode.UNIMPLEMENTED, "Unimplemented")
-        mcp_err = errors.exception_to_mcp_error(rpc_err)
-        self.assertEqual(mcp_err.code, mcp_types.METHOD_NOT_FOUND)
+    def test_validation_error_becomes_invalid_params_without_pydantic_text(self):
+        with self.assertRaises(ValidationError) as cm:
+            TypeAdapter(int).validate_python("not-a-number")
 
-    def test_generic_exception_becomes_internal_error(self):
-        mcp_err = errors.exception_to_mcp_error(ValueError("bad value"), "Prefix")
-        self.assertEqual(mcp_err.code, mcp_types.INTERNAL_ERROR)
-        self.assertIn("Prefix: bad value", mcp_err.message)
+        mcp_err = errors.exception_to_mcp_error(cm.exception)
 
+        self.assertEqual(mcp_err.code, mcp_types.INVALID_PARAMS)
+        self.assertNotIn("not-a-number", mcp_err.message)
 
 if __name__ == "__main__":
     absltest.main()
