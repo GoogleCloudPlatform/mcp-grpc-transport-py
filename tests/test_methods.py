@@ -1,7 +1,7 @@
 """Tests for the MCP method table."""
 
 from absl.testing import absltest
-from mcp_grpc_transport_proto import mcp_pb2
+from mcp_grpc_transport_proto import mcp_messages_pb2, mcp_pb2
 
 from mcp_grpc_transport import methods
 from mcp_grpc_transport.server import McpServicer
@@ -20,14 +20,15 @@ class MethodTableTest(absltest.TestCase):
                 self.assertIn(rpc, vars(McpServicer))
 
     def test_result_envelope_round_trip_for_every_method(self):
-        """`_meta` and `resultType` belong to every result, so every binding must carry them."""
+        """Every result carries `_meta` and `resultType`; the cacheable results also carry the cache hints."""
+        cache_hints = {"ttlMs": 60000, "cacheScope": "public"}
         minimal_results = {
-            "tools/list": {"tools": []},
+            "tools/list": {"tools": [], **cache_hints},
             "tools/call": {"isError": False, "content": []},
-            "resources/list": {"resources": []},
-            "resources/templates/list": {"resourceTemplates": []},
-            "resources/read": {"contents": []},
-            "prompts/list": {"prompts": []},
+            "resources/list": {"resources": [], **cache_hints},
+            "resources/templates/list": {"resourceTemplates": [], **cache_hints},
+            "resources/read": {"contents": [], **cache_hints},
+            "prompts/list": {"prompts": [], **cache_hints},
             "prompts/get": {"messages": []},
             "completion/complete": {"completion": {"values": []}},
         }
@@ -39,6 +40,10 @@ class MethodTableTest(absltest.TestCase):
             with self.subTest(method=binding.method):
                 result = {**minimal_results[binding.method], **envelope}
                 self.assertEqual(binding.response_to_result(binding.result_to_response(result)), result)
+
+    def test_response_without_ttl_reads_as_do_not_cache(self):
+        result = methods.LIST_TOOLS.response_to_result(mcp_messages_pb2.ListToolsResponse())
+        self.assertEqual(result, {"tools": [], "ttlMs": 0, "cacheScope": "private"})
 
     def test_result_type_outside_the_proto_enum_raises(self):
         with self.assertRaisesRegex(ValueError, "Unsupported result type"):
