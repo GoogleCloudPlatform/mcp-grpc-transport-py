@@ -7,11 +7,14 @@ from unittest import IsolatedAsyncioTestCase
 from absl.testing import absltest
 import anyio
 import grpc
+from grpc_health.v1 import health_pb2, health_pb2_grpc
+from grpc_reflection.v1alpha import reflection_pb2, reflection_pb2_grpc
 from mcp.server.lowlevel.server import Server
 from mcp.shared.exceptions import MCPError
 import mcp.types as mcp_types
 
 from mcp_grpc_transport import McpGrpcServer, grpc_client_session
+from mcp_grpc_transport.server import MCP_SERVICE_NAME
 from tests.helpers import find_free_port
 
 
@@ -105,6 +108,30 @@ class ServerLifecycleTest(absltest.TestCase, IsolatedAsyncioTestCase):
                 await session.list_tools()
 
         self.assertEqual(seen_methods, ["/model_context_protocol.Mcp/ListTools"])
+
+
+    async def test_health_service_reports_the_mcp_service_as_serving(self):
+        server = Server("test-server", on_list_tools=_list_no_tools)
+        async with McpGrpcServer(server, address=self.address, enable_health=True):
+            async with grpc.aio.insecure_channel(self.address) as channel:
+                response = await health_pb2_grpc.HealthStub(channel).Check(
+                    health_pb2.HealthCheckRequest(service=MCP_SERVICE_NAME)
+                )
+
+        self.assertEqual(response.status, health_pb2.HealthCheckResponse.SERVING)
+
+    async def test_reflection_lists_the_mcp_service(self):
+        server = Server("test-server", on_list_tools=_list_no_tools)
+        async with McpGrpcServer(server, address=self.address, enable_reflection=True):
+            async with grpc.aio.insecure_channel(self.address) as channel:
+                call = reflection_pb2_grpc.ServerReflectionStub(channel).ServerReflectionInfo(
+                    iter([reflection_pb2.ServerReflectionRequest(list_services="")])
+                )
+                response = await call.read()
+                call.cancel()
+
+        services = [service.name for service in response.list_services_response.service]
+        self.assertIn(MCP_SERVICE_NAME, services)
 
 
 if __name__ == "__main__":
