@@ -13,7 +13,7 @@ from typing import Any, Generic, TypeVar
 from google.protobuf.message import Message
 from mcp_grpc_transport_proto import mcp_messages_pb2
 
-from mcp_grpc_transport import convert
+from mcp_grpc_transport import convert, mrtr
 
 RequestT = TypeVar("RequestT", bound=Message)
 ResponseT = TypeVar("ResponseT", bound=Message)
@@ -72,12 +72,14 @@ class MethodBinding(Generic[RequestT, ResponseT]):
         """Client side: MCP params dict to request message, with the request envelope."""
         request = self.params_body_to_request(params)
         convert.set_request_envelope(request, params)
+        mrtr.set_input_responses(request, params)
         return request
 
     def request_to_params(self, request: RequestT) -> dict[str, Any]:
         """Server side: request message to MCP params dict, with the request envelope."""
         params = self.request_to_params_body(request)
         convert.read_request_envelope(request, params)
+        mrtr.read_input_responses(request, params)
         return params
 
     def result_to_response(self, result: dict[str, Any]) -> ResponseT:
@@ -86,12 +88,14 @@ class MethodBinding(Generic[RequestT, ResponseT]):
         body = {} if result.get("resultType") == _INPUT_REQUIRED else result
         response = self.result_body_to_response(body)
         convert.set_result_envelope(response, result)
+        mrtr.set_input_requests(response, result)
         return response
 
     def response_to_result(self, response: ResponseT) -> dict[str, Any]:
         """Client side: response message to MCP result dict, with the result envelope."""
         result = {} if convert.is_input_required(response) else self.response_to_result_body(response)
         convert.read_result_envelope(response, result)
+        mrtr.read_input_requests(response, result)
         return result
 
 
