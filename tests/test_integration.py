@@ -10,10 +10,9 @@ from mcp.client.session import ClientSession
 from mcp.server.lowlevel.server import Server
 from mcp.shared.exceptions import MCPError
 import mcp.types as mcp_types
-from mcp_grpc_transport_proto import mcp_pb2_grpc
 from mcp_types.version import LATEST_MODERN_VERSION, MODERN_PROTOCOL_VERSIONS
 
-from mcp_grpc_transport import GRPCClientDispatcher, GrpcTransportContext, McpGrpcServer, grpc_client_session, methods
+from mcp_grpc_transport import GRPCClientDispatcher, GrpcTransportContext, McpGrpcServer, grpc_client_session
 from tests.helpers import find_free_port
 
 
@@ -264,6 +263,7 @@ class IntegrationTest(absltest.TestCase, IsolatedAsyncioTestCase):
                 self.assertEqual(final.content[0].text, "resumed from step-1")
 
     async def test_handler_reads_the_grpc_request_context(self):
+        """Client metadata and the SDK routing headers reach the handler in `ctx.request`."""
         seen: dict[str, object] = {}
 
         async def list_tools(ctx, params):
@@ -271,23 +271,19 @@ class IntegrationTest(absltest.TestCase, IsolatedAsyncioTestCase):
             return mcp_types.ListToolsResult(tools=[])
 
         server = Server("test-server", on_list_tools=list_tools)
-        envelope = {
-            mcp_types.PROTOCOL_VERSION_META_KEY: LATEST_MODERN_VERSION,
-            mcp_types.CLIENT_CAPABILITIES_META_KEY: {},
-        }
+        metadata = (("x-tenant", "acme"), ("x-tenant", "beta"), ("x-trace-bin", b"\x00\x01"))
 
         async with run_server(server, self.address):
-            async with grpc.aio.insecure_channel(self.address) as channel:
-                await mcp_pb2_grpc.McpStub(channel).ListTools(
-                    methods.LIST_TOOLS.params_to_request({"_meta": envelope}),
-                    metadata=(("x-tenant", "acme"), ("x-tenant", "beta"), ("x-trace-bin", b"\x00\x01")),
-                )
+            async with grpc_client_session(self.address, metadata=metadata) as session:
+                await session.list_tools()
 
         request = seen["request"]
         self.assertIsInstance(request, GrpcTransportContext)
         self.assertEqual(request.headers["x-tenant"], "acme, beta")
         self.assertNotIn("x-trace-bin", request.headers)
         self.assertIn(("x-trace-bin", b"\x00\x01"), request.metadata)
+        self.assertEqual(request.headers["mcp-method"], "tools/list")
+        self.assertEqual(request.headers["mcp-protocol-version"], LATEST_MODERN_VERSION)
         self.assertStartsWith(request.peer, "ipv")
 
     async def test_error_propagation_preserves_mcp_code(self):
