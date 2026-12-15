@@ -19,6 +19,31 @@ class MethodTableTest(absltest.TestCase):
             with self.subTest(rpc=rpc):
                 self.assertIn(rpc, vars(McpServicer))
 
+    def test_request_envelope_round_trip_for_every_method(self):
+        """`_meta` and `requestState` belong to every request, so every binding must carry them."""
+        minimal_params = {
+            "tools/list": {},
+            "tools/call": {"name": "t"},
+            "resources/list": {},
+            "resources/templates/list": {},
+            "resources/read": {"uri": "file:///a"},
+            "prompts/list": {},
+            "prompts/get": {"name": "p"},
+            "completion/complete": {"ref": {"type": "ref/prompt", "name": "p"}, "argument": {"name": "a", "value": ""}},
+        }
+        envelope = {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}, "requestState": "opaque"}
+        for binding in methods.BINDINGS:
+            with self.subTest(method=binding.method):
+                params = {**minimal_params[binding.method], **envelope}
+                self.assertEqual(binding.request_to_params(binding.params_to_request(params)), params)
+
+    def test_input_required_result_has_only_envelope_keys(self):
+        """No method-specific defaults (`content`, `tools`) and no cache hints join an interim result."""
+        result = {"resultType": "input_required", "requestState": "opaque"}
+        for binding in methods.BINDINGS:
+            with self.subTest(method=binding.method):
+                self.assertEqual(binding.response_to_result(binding.result_to_response(result)), result)
+
     def test_result_envelope_round_trip_for_every_method(self):
         """Every result carries `_meta` and `resultType`; the cacheable results also carry the cache hints."""
         cache_hints = {"ttlMs": 60000, "cacheScope": "public"}
