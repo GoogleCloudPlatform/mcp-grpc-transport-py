@@ -30,13 +30,20 @@ class McpErrorToGrpcStatusTest(absltest.TestCase):
         self.assertEqual(status, grpc.StatusCode.INTERNAL)
         self.assertEqual(metadata, ((errors.MCP_CODE_METADATA_KEY, "-12345"),))
 
+    def test_data_above_the_metadata_limit_is_not_sent(self):
+        err = MCPError(code=mcp_types.INVALID_PARAMS, message="big", data="x" * errors.MAX_ERROR_DATA_BYTES)
+        with self.assertLogs("mcp_grpc_transport.errors", "WARNING"):
+            _, _, metadata = errors.mcp_error_to_grpc_status(err)
+        self.assertEqual(metadata, ((errors.MCP_CODE_METADATA_KEY, str(mcp_types.INVALID_PARAMS)),))
+
 
 class GrpcErrorToMcpErrorTest(absltest.TestCase):
 
-    def test_prefers_trailing_metadata_over_status_map(self):
+    def test_mcp_code_in_metadata_gives_the_server_error_unchanged(self):
         # Trailing metadata wins over the status-code fallback: even though
         # INVALID_ARGUMENT defaults to INVALID_PARAMS, the metadata override
-        # restores the exact original code (PARSE_ERROR).
+        # restores the exact original code (PARSE_ERROR). The message is the
+        # server's message, so it gets no prefix.
         rpc_err = make_fake_aio_rpc_error(
             grpc.StatusCode.INVALID_ARGUMENT,
             "Anything",
@@ -44,7 +51,20 @@ class GrpcErrorToMcpErrorTest(absltest.TestCase):
         )
         mcp_err = errors.grpc_error_to_mcp_error(rpc_err, "Prefix")
         self.assertEqual(mcp_err.code, mcp_types.PARSE_ERROR)
-        self.assertIn("Prefix: Anything", mcp_err.message)
+        self.assertEqual(mcp_err.message, "Anything")
+
+    def test_transport_failure_gets_the_prefix(self):
+        rpc_err = make_fake_aio_rpc_error(grpc.StatusCode.UNAVAILABLE, "connection refused")
+        mcp_err = errors.grpc_error_to_mcp_error(rpc_err, "Error during ListTools")
+        self.assertEqual(mcp_err.message, "Error during ListTools: connection refused")
+
+    def test_malformed_data_metadata_gives_the_error_without_data(self):
+        rpc_err = make_fake_aio_rpc_error(
+            grpc.StatusCode.INVALID_ARGUMENT, "bad", mcp_code=mcp_types.INVALID_PARAMS, mcp_data=b"{not json",
+        )
+        mcp_err = errors.grpc_error_to_mcp_error(rpc_err)
+        self.assertEqual(mcp_err.code, mcp_types.INVALID_PARAMS)
+        self.assertIsNone(mcp_err.data)
 
     def test_falls_back_to_status_map_without_metadata(self):
         rpc_err = make_fake_aio_rpc_error(grpc.StatusCode.UNIMPLEMENTED, "Not implemented")
