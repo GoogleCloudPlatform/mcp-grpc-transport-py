@@ -21,6 +21,15 @@ from mcp_grpc_transport import convert, errors, methods
 logger = logging.getLogger(__name__)
 
 
+# Explanations for MCP methods that the `Mcp` gRPC service cannot carry.
+_USE_SESSION_HELPER = "Use grpc_client_session() or adopt_modern_protocol() to select the protocol version."
+_UNSUPPORTED_METHOD_HINTS: dict[str, str] = {
+    "initialize": f"The gRPC transport has no initialize handshake. {_USE_SESSION_HELPER}",
+    "server/discover": f"The Mcp gRPC service has no RPC for discovery. {_USE_SESSION_HELPER}",
+    "subscriptions/listen": "The Mcp gRPC service has no RPC that sends notifications from the server.",
+}
+
+
 class GRPCClientDispatcher(Dispatcher[TransportContext]):
     """Client-side gRPC dispatcher for MCP."""
 
@@ -159,9 +168,10 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
         """
         binding = methods.BY_METHOD.get(method)
         if binding is None:
+            hint = _UNSUPPORTED_METHOD_HINTS.get(method)
             raise MCPError(
                 code=mcp_types.METHOD_NOT_FOUND,
-                message=f"Method not found: {method}",
+                message=f"Method not found: {method}. {hint}" if hint else f"Method not found: {method}",
             )
 
         timeout = self._resolve_timeout(opts)
