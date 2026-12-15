@@ -49,6 +49,9 @@ We provide runnable examples demonstrating different MCP capabilities:
 
 *   **Simple Tool Example ([examples/simple_tool/](examples/simple_tool)):** Demonstrates how to register a basic calculator tool using the high-level `MCPServer` decorators and call it from a client session.
 *   **Simple Resource Example ([examples/simple_resource/](examples/simple_resource)):** Demonstrates registering static and templated text resources on the server and listing/reading them from the client.
+*   **Prompts and Completion Example ([examples/prompts_and_completion/](examples/prompts_and_completion)):** Registers a prompt and a completion handler. The client lists the prompts, completes an argument, and gets the prompt.
+*   **Metadata Authentication Example ([examples/auth_metadata/](examples/auth_metadata)):** Checks a token from gRPC metadata in a server interceptor. A tool reads the metadata of its call.
+*   **Elicitation Example ([examples/elicitation/](examples/elicitation)):** A tool asks the user for input. The client answers and calls the tool again (multi round-trip request).
 
 To run any example:
 1. Start the server:
