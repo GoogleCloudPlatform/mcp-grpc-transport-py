@@ -1,5 +1,7 @@
 # Client Architecture
 
+For the wire rules, see [binding.md](binding.md).
+
 The `mcp-grpc-transport` client-side architecture uses a direct, stream-free implementation of the Model Context Protocol (MCP) client dispatcher, integrating directly into the SDK's V2 `ClientSession`.
 
 ```mermaid
