@@ -18,7 +18,7 @@ from mcp.shared.exceptions import MCPError, NoBackChannelError
 from mcp.shared.inbound import InboundLadderRejection, classify_inbound_request
 from mcp.shared.message import ServerMessageMetadata
 from mcp.shared.transport_context import TransportContext
-from mcp.types import RequestId
+from mcp.types import INTERNAL_ERROR, RequestId
 from mcp_grpc_transport_proto import mcp_messages_pb2, mcp_pb2, mcp_pb2_grpc
 
 from mcp_grpc_transport import convert, errors, methods
@@ -167,6 +167,46 @@ class GRPCDispatchContext(DispatchContext[TransportContext]):
         raise NoBackChannelError(method)
 
 
+# Upper limit for the pages of one list request, as a guard against a handler that never ends its list.
+MAX_LIST_PAGES = 1000
+
+
+async def _collect_pages(
+    on_request: OnRequest,
+    dctx: DispatchContext[TransportContext],
+    method: str,
+    params: dict[str, Any],
+    first_page: dict[str, Any],
+    page_key: str,
+) -> dict[str, Any]:
+    """Return the complete list for a list request.
+
+    The proto list messages have no cursor fields, so a client cannot ask for
+    a second page. The server calls the handler again with each `nextCursor`
+    and returns all items in one result. The result keeps the envelope of the
+    first page and the shortest `ttlMs` of all pages.
+    """
+    cursor = first_page.get("nextCursor")
+    if cursor is None:
+        return first_page
+
+    result = {key: value for key, value in first_page.items() if key != "nextCursor"}
+    items: list[Any] = list(first_page.get(page_key) or [])
+    pages = 1
+    while cursor is not None:
+        if pages >= MAX_LIST_PAGES:
+            logger.error("%s did not end after %d pages", method, MAX_LIST_PAGES)
+            raise MCPError(code=INTERNAL_ERROR, message=f"The list has more than {MAX_LIST_PAGES} pages")
+        page = await on_request(dctx, method, {**params, "cursor": cursor})
+        items.extend(page.get(page_key) or [])
+        if "ttlMs" in result and "ttlMs" in page:
+            result["ttlMs"] = min(result["ttlMs"], page["ttlMs"])
+        cursor = page.get("nextCursor")
+        pages += 1
+    result[page_key] = items
+    return result
+
+
 class McpServicer(mcp_pb2_grpc.McpServicer):
     """gRPC servicer mapping RPCs to MCP handlers.
 
@@ -217,6 +257,10 @@ class McpServicer(mcp_pb2_grpc.McpServicer):
             params = binding.request_to_params(request)
             convert.add_trace_context_to_meta(params, transport_ctx.headers or {})
             result_dict = await on_request(dctx, binding.method, params)
+            if binding.page_key is not None:
+                result_dict = await _collect_pages(
+                    on_request, dctx, binding.method, params, result_dict, binding.page_key
+                )
             return binding.result_to_response(result_dict)
         except asyncio.CancelledError:
             # gRPC cancels this task when the client cancels the call or the deadline expires.
