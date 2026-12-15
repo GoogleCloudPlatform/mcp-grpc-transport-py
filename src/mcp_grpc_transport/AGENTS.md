@@ -14,11 +14,12 @@ For an overview of the server and client implementation details, read the docume
 ### 1. Type Safety
 *   **Strict Typing:** Type-hint all parameters and return types. Avoid using generic `Any` types where a specific union or protocol exists.
     *   *Correct:* `mcp_server: Server | MCPServer` (imported from `mcp.server`).
-    *   *Correct:* `response_converter: Callable[[BaseModel], Message]` (where `Message` is imported from `google.protobuf.message`).
+    *   *Correct:* `result_to_response: Callable[[dict[str, Any]], ResponseT]` (where `ResponseT` is bound to `Message` from `google.protobuf.message`).
 *   **Import Placement:** Keep imports at the top of the file to clarify dependencies and prevent runtime issues.
 
 ### 2. Pure Mapping in `convert.py`
-*   Keep translation functions in `convert.py` pure and stateless. They should only translate models from Pydantic classes to Protobuf messages, and vice versa.
+*   Keep translation functions in `convert.py` pure and stateless. They translate SDK wire dictionaries (camelCase keys) to Protobuf messages, and back. They do not build Pydantic models.
+*   Register each new pair of converters in the method table in `methods.py`.
 *   **Precision Loss Warning:** Be aware that Protobuf `Struct` maps all numbers to double-precision floats (`float` in Python). When writing handlers that expect integers (like port numbers or database IDs), always explicitly cast the deserialized dictionary values back to `int` (e.g. `int(params.arguments["a"])`).
 
 ### 3. Stateless Protocol Constraints
