@@ -1,0 +1,34 @@
+# Golden message of the gRPC binding. The MCP form is in tests/test_golden.py.
+# The rules are in docs/binding.md.
+common {
+  input_requests {
+    key: "confirm"
+    value {
+      elicit_request {
+        message: "Confirm the booking"
+        requested_schema {
+          key: "confirmed"
+          value {
+            boolean_schema {
+              title: "Confirm"
+            }
+          }
+        }
+        requested_schema {
+          key: "guests"
+          value {
+            number_schema {
+              integer_range {
+                minimum: 1
+                maximum: 12
+              }
+            }
+          }
+        }
+        required_fields: "confirmed"
+      }
+    }
+  }
+  result_type: RESULT_TYPE_INPUT_REQUIRED
+  request_state: "state-1"
+}
