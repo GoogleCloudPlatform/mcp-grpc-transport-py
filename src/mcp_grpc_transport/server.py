@@ -14,15 +14,10 @@ from mcp.server.connection import Connection
 from mcp.server.runner import serve_one
 from mcp.shared.dispatcher import CallOptions, DispatchContext, Dispatcher, OnNotify, OnRequest
 from mcp.shared.exceptions import MCPError, NoBackChannelError
+from mcp.shared.inbound import InboundLadderRejection, classify_inbound_request
 from mcp.shared.transport_context import TransportContext
-from mcp.types import (
-    CLIENT_CAPABILITIES_META_KEY,
-    CLIENT_INFO_META_KEY,
-    PROTOCOL_VERSION_META_KEY,
-    RequestId,
-)
+from mcp.types import RequestId
 from mcp_grpc_transport_proto import mcp_messages_pb2, mcp_pb2_grpc
-from mcp_types.version import LATEST_HANDSHAKE_VERSION
 
 from mcp_grpc_transport import errors, methods
 
@@ -33,17 +28,25 @@ ResponseT = TypeVar("ResponseT", bound=Message)
 
 
 def grpc_on_request(server: Server[Any], lifespan_state: Any) -> OnRequest:
-    """Return an OnRequest callback that serves each call via serve_one with a gRPC transport Connection."""
+    """Return an OnRequest callback that serves each RPC as one MCP request.
+
+    Each request must carry the 2026-07-28 envelope in `_meta`: the protocol
+    version and the client capabilities. The SDK classification ladder
+    rejects a request without the envelope, or with an unsupported protocol
+    version, before the handler runs.
+    """
 
     async def handle(
         dctx: DispatchContext[TransportContext], method: str, params: Mapping[str, Any] | None
     ) -> dict[str, Any]:
-        meta = (params or {}).get("_meta", {})
-        protocol_version = meta.get(PROTOCOL_VERSION_META_KEY, LATEST_HANDSHAKE_VERSION)
+        # `headers=None`: gRPC metadata does not mirror the envelope, so there is nothing to compare.
+        route = classify_inbound_request({"method": method, "params": params})
+        if isinstance(route, InboundLadderRejection):
+            raise MCPError(code=route.code, message=route.message, data=route.data)
         connection = Connection.from_envelope(
-            protocol_version,
-            meta.get(CLIENT_INFO_META_KEY),
-            meta.get(CLIENT_CAPABILITIES_META_KEY),
+            route.protocol_version,
+            route.client_info,
+            route.client_capabilities,
         )
         return await serve_one(
             server,
