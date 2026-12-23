@@ -272,27 +272,27 @@ _ROLE_TO_PROTO: dict[str, mcp_messages_pb2.Role] = {
 _ROLE_FROM_PROTO: dict[int, str] = {value: key for key, value in _ROLE_TO_PROTO.items()}
 
 
-def _role_to_proto(role: Any) -> mcp_messages_pb2.Role:
+def role_to_proto(role: Any) -> mcp_messages_pb2.Role:
     try:
         return _ROLE_TO_PROTO[role]
     except KeyError:
         raise ValueError(f"Unsupported role: {role!r}") from None
 
 
-def _role_from_proto(role: int) -> str:
+def role_from_proto(role: int) -> str:
     try:
         return _ROLE_FROM_PROTO[role]
     except KeyError:
         raise ValueError(f"Unsupported role value: {role!r}") from None
 
 
-def _float32_to_float(value: float) -> float:
+def float32_to_float(value: float) -> float:
     """Return the shortest decimal that gives the same float32, so 0.8 stays 0.8."""
     return float(f"{value:.7g}")
 
 
 def _annotations_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.Annotations:
-    proto = mcp_messages_pb2.Annotations(audience=[_role_to_proto(role) for role in d.get("audience") or []])
+    proto = mcp_messages_pb2.Annotations(audience=[role_to_proto(role) for role in d.get("audience") or []])
     priority = d.get("priority")
     if priority is not None:
         proto.priority = priority
@@ -305,9 +305,9 @@ def _annotations_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.Annotation
 def _annotations_proto_to_dict(proto: mcp_messages_pb2.Annotations) -> dict[str, Any]:
     out: dict[str, Any] = {}
     if proto.audience:
-        out["audience"] = [_role_from_proto(role) for role in proto.audience]
+        out["audience"] = [role_from_proto(role) for role in proto.audience]
     if proto.HasField("priority"):
-        out["priority"] = _float32_to_float(proto.priority)
+        out["priority"] = float32_to_float(proto.priority)
     if proto.HasField("last_modified"):
         out["lastModified"] = proto.last_modified
     return out
@@ -444,7 +444,7 @@ def call_tool_request_proto_to_params_dict(
 
 # ============================== CallTool content blocks ==============================
 
-def _fill_content_block(target: Any, block: dict[str, Any]) -> None:
+def fill_content_block(target: Any, block: dict[str, Any]) -> None:
     """Set the content variant on `target` from one SDK content-block dict.
 
     `target` is a message that has the fields `text`, `image`, `audio`,
@@ -484,7 +484,7 @@ def _fill_content_block(target: Any, block: dict[str, Any]) -> None:
     field.CopyFrom(variant)
 
 
-def _read_content_block(source: Any) -> dict[str, Any]:
+def read_content_block(source: Any) -> dict[str, Any]:
     """Convert the content variant of `source` to the SDK's content-block dict.
 
     `source` is a `CallToolResponse.Content` or a `PromptMessage`.
@@ -521,7 +521,7 @@ def _content_block_dict_to_proto(
 ) -> mcp_messages_pb2.CallToolResponse.Content:
     """Convert a single SDK content-block dict to a proto Content message."""
     content = mcp_messages_pb2.CallToolResponse.Content()
-    _fill_content_block(content, block)
+    fill_content_block(content, block)
     return content
 
 
@@ -529,7 +529,7 @@ def _content_block_proto_to_dict(
     proto: mcp_messages_pb2.CallToolResponse.Content,
 ) -> dict[str, Any]:
     """Convert a proto Content message to the SDK's content-block dict."""
-    return _read_content_block(proto)
+    return read_content_block(proto)
 
 
 # ============================== CallTool result ==============================
@@ -807,13 +807,13 @@ def get_prompt_request_proto_to_params_dict(
 
 
 def _prompt_message_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.PromptMessage:
-    proto = mcp_messages_pb2.PromptMessage(role=_role_to_proto(d.get("role")))
-    _fill_content_block(proto, d.get("content") or {})
+    proto = mcp_messages_pb2.PromptMessage(role=role_to_proto(d.get("role")))
+    fill_content_block(proto, d.get("content") or {})
     return proto
 
 
 def _prompt_message_proto_to_dict(proto: mcp_messages_pb2.PromptMessage) -> dict[str, Any]:
-    return {"role": _role_from_proto(proto.role), "content": _read_content_block(proto)}
+    return {"role": role_from_proto(proto.role), "content": read_content_block(proto)}
 
 
 def get_prompt_result_dict_to_proto(

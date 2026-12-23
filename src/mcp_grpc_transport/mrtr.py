@@ -16,6 +16,8 @@ Limits of the proto messages, which these converters cannot remove:
 * `BooleanSchema.default` has no presence: a default of false reads as no default.
 * The legacy `enumNames` form reads back as the `oneOf` form with titles.
 * `_meta` inside an input request or an input response has no field.
+* A sampling message holds one text, image, or audio block. Sampling with
+  tools has no fields.
 """
 
 from typing import Any
@@ -25,6 +27,8 @@ from mcp_grpc_transport_proto import mcp_messages_pb2
 from mcp_grpc_transport import convert
 
 _ELICITATION_METHOD = "elicitation/create"
+_SAMPLING_METHOD = "sampling/createMessage"
+_ROOTS_METHOD = "roots/list"
 
 _Schema = mcp_messages_pb2.PrimitiveSchemaDefinition
 
@@ -65,6 +69,10 @@ def _input_request_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.InputReq
     proto = mcp_messages_pb2.InputRequest()
     if method == _ELICITATION_METHOD:
         proto.elicit_request.CopyFrom(_elicit_params_dict_to_proto(params))
+    elif method == _SAMPLING_METHOD:
+        proto.sampling_create_message.CopyFrom(_sampling_params_dict_to_proto(params))
+    elif method == _ROOTS_METHOD:
+        proto.list_roots_request.SetInParent()
     else:
         raise ValueError(f"Unsupported input request method: {method!r}")
     return proto
@@ -73,6 +81,10 @@ def _input_request_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.InputReq
 def _input_request_proto_to_dict(proto: mcp_messages_pb2.InputRequest) -> dict[str, Any]:
     if proto.HasField("elicit_request"):
         return {"method": _ELICITATION_METHOD, "params": _elicit_params_proto_to_dict(proto.elicit_request)}
+    if proto.HasField("sampling_create_message"):
+        return {"method": _SAMPLING_METHOD, "params": _sampling_params_proto_to_dict(proto.sampling_create_message)}
+    if proto.HasField("list_roots_request"):
+        return {"method": _ROOTS_METHOD}
     raise ValueError("InputRequest has no request set")
 
 
@@ -81,6 +93,10 @@ def _input_response_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.InputRe
     proto = mcp_messages_pb2.InputResponse()
     if "action" in d:
         proto.elicit_result.CopyFrom(_elicit_result_dict_to_proto(d))
+    elif "roots" in d:
+        proto.root_list_result.CopyFrom(_roots_result_dict_to_proto(d))
+    elif "role" in d and "content" in d:
+        proto.sampling_create_message_result.CopyFrom(_sampling_result_dict_to_proto(d))
     else:
         raise ValueError(f"Unsupported input response with keys: {sorted(d)}")
     return proto
@@ -89,6 +105,10 @@ def _input_response_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.InputRe
 def _input_response_proto_to_dict(proto: mcp_messages_pb2.InputResponse) -> dict[str, Any]:
     if proto.HasField("elicit_result"):
         return _elicit_result_proto_to_dict(proto.elicit_result)
+    if proto.HasField("root_list_result"):
+        return _roots_result_proto_to_dict(proto.root_list_result)
+    if proto.HasField("sampling_create_message_result"):
+        return _sampling_result_proto_to_dict(proto.sampling_create_message_result)
     raise ValueError("InputResponse has no result set")
 
 
@@ -345,3 +365,134 @@ def _enum_proto_to_dict(proto: _Schema.EnumSchema) -> dict[str, Any]:
     if proto.single_select.HasField("default_item"):
         out["default"] = proto.single_select.default_item
     return out
+
+
+# ============================== Sampling ==============================
+
+_Sampling = mcp_messages_pb2.SamplingCreateMessageRequest
+
+_INCLUDE_CONTEXT_TO_PROTO: dict[str, _Sampling.IncludeContext] = {
+    "none": _Sampling.NONE,
+    "thisServer": _Sampling.THIS_SERVER,
+    "allServers": _Sampling.ALL_SERVERS,
+}
+# `NONE` is the proto default and the MCP default, so it reads as an absent key.
+_INCLUDE_CONTEXT_FROM_PROTO: dict[int, str] = {
+    _Sampling.THIS_SERVER: "thisServer",
+    _Sampling.ALL_SERVERS: "allServers",
+}
+
+_PRIORITIES: tuple[tuple[str, str], ...] = (
+    ("intelligencePriority", "intelligence_priority"),
+    ("speedPriority", "speed_priority"),
+    ("costPriority", "cost_priority"),
+)
+
+_SAMPLING_BLOCK_TYPES = frozenset({"text", "image", "audio"})
+
+
+def _sampling_message_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.SamplingMessage:
+    proto = mcp_messages_pb2.SamplingMessage(role=convert.role_to_proto(d.get("role")))
+    content = d.get("content")
+    blocks: list[Any] = content if isinstance(content, list) else [content]
+    if len(blocks) != 1 or not isinstance(blocks[0], dict) or blocks[0].get("type") not in _SAMPLING_BLOCK_TYPES:
+        raise ValueError("A sampling message must have one text, image, or audio content block")
+    convert.fill_content_block(proto, blocks[0])
+    return proto
+
+
+def _sampling_message_proto_to_dict(proto: mcp_messages_pb2.SamplingMessage) -> dict[str, Any]:
+    if not (proto.HasField("text") or proto.HasField("image") or proto.HasField("audio")):
+        raise ValueError("SamplingMessage has no content set")
+    return {"role": convert.role_from_proto(proto.role), "content": convert.read_content_block(proto)}
+
+
+def _sampling_params_dict_to_proto(params: dict[str, Any]) -> _Sampling:
+    if params.get("tools") is not None or params.get("toolChoice") is not None:
+        raise ValueError("A sampling request with tools cannot be sent: the proto has no fields for tools")
+    proto = _Sampling(
+        messages=[_sampling_message_dict_to_proto(m) for m in params.get("messages") or []],
+        system_prompt=params.get("systemPrompt") or "",
+        max_tokens=params.get("maxTokens") or 0,
+        stop_sequence=params.get("stopSequences") or [],
+    )
+    preferences = params.get("modelPreferences")
+    if preferences is not None:
+        proto.model_preferences.hints.extend(
+            _Sampling.ModelPreferences.ModelHint(name=hint.get("name") or "") for hint in preferences.get("hints") or []
+        )
+        proto.model_preferences.SetInParent()
+        for key, field in _PRIORITIES:
+            if preferences.get(key) is not None:
+                setattr(proto.model_preferences, field, preferences[key])
+    include_context = params.get("includeContext")
+    if include_context is not None:
+        try:
+            proto.include_context = _INCLUDE_CONTEXT_TO_PROTO[include_context]
+        except KeyError:
+            raise ValueError(f"Unsupported includeContext: {include_context!r}") from None
+    if params.get("temperature") is not None:
+        proto.temperature = params["temperature"]
+    return proto
+
+
+def _sampling_params_proto_to_dict(proto: _Sampling) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "messages": [_sampling_message_proto_to_dict(m) for m in proto.messages],
+        "maxTokens": proto.max_tokens,
+    }
+    if proto.HasField("model_preferences"):
+        preferences: dict[str, Any] = {}
+        if proto.model_preferences.hints:
+            preferences["hints"] = [{"name": hint.name} for hint in proto.model_preferences.hints]
+        for key, field in _PRIORITIES:
+            if proto.model_preferences.HasField(field):
+                preferences[key] = convert.float32_to_float(getattr(proto.model_preferences, field))
+        out["modelPreferences"] = preferences
+    if proto.system_prompt:
+        out["systemPrompt"] = proto.system_prompt
+    include_context = _INCLUDE_CONTEXT_FROM_PROTO.get(proto.include_context)
+    if include_context is not None:
+        out["includeContext"] = include_context
+    if proto.HasField("temperature"):
+        out["temperature"] = convert.float32_to_float(proto.temperature)
+    if proto.stop_sequence:
+        out["stopSequences"] = list(proto.stop_sequence)
+    return out
+
+
+def _sampling_result_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.SamplingCreateMessageResult:
+    return mcp_messages_pb2.SamplingCreateMessageResult(
+        message=_sampling_message_dict_to_proto(d),
+        model=d.get("model") or "",
+        stop_reason=d.get("stopReason") or "",
+    )
+
+
+def _sampling_result_proto_to_dict(proto: mcp_messages_pb2.SamplingCreateMessageResult) -> dict[str, Any]:
+    out = _sampling_message_proto_to_dict(proto.message)
+    out["model"] = proto.model
+    if proto.stop_reason:
+        out["stopReason"] = proto.stop_reason
+    return out
+
+
+# ============================== Roots ==============================
+
+def _roots_result_dict_to_proto(d: dict[str, Any]) -> mcp_messages_pb2.ListRootsResult:
+    return mcp_messages_pb2.ListRootsResult(
+        roots=[
+            mcp_messages_pb2.ListRootsResult.Root(uri=str(root.get("uri", "")), name=root.get("name") or "")
+            for root in d.get("roots") or []
+        ]
+    )
+
+
+def _roots_result_proto_to_dict(proto: mcp_messages_pb2.ListRootsResult) -> dict[str, Any]:
+    roots: list[dict[str, Any]] = []
+    for root in proto.roots:
+        entry: dict[str, Any] = {"uri": root.uri}
+        if root.name:
+            entry["name"] = root.name
+        roots.append(entry)
+    return {"roots": roots}
