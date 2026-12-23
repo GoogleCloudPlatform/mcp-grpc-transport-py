@@ -11,9 +11,9 @@ from mcp.shared.dispatcher import CallOptions, Dispatcher, OnNotify, OnRequest
 from mcp.shared.exceptions import MCPError, NoBackChannelError
 from mcp.shared.transport_context import TransportContext
 import mcp.types as mcp_types
-from mcp_grpc_transport_proto import mcp_messages_pb2, mcp_pb2_grpc
+from mcp_grpc_transport_proto import mcp_pb2_grpc
 
-from mcp_grpc_transport import convert, errors
+from mcp_grpc_transport import errors, methods
 
 logger = logging.getLogger(__name__)
 
@@ -119,60 +119,26 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
         directly between dict and proto without an intermediate Pydantic
         round-trip on either side.
         """
+        binding = methods.BY_METHOD.get(method)
+        if binding is None:
+            raise MCPError(
+                code=mcp_types.METHOD_NOT_FOUND,
+                message=f"Method not found: {method}",
+            )
+
         timeout = self._resolve_timeout(opts)
         # Defensive default so converters can read with .get(); the SDK passes
         # None for methods that take no params.
         params_dict: dict[str, Any] = dict(params) if params else {}
 
-        if method == "tools/list":
-            request_proto = mcp_messages_pb2.ListToolsRequest()
-            convert.set_common_meta(request_proto, params_dict)
-            try:
-                response_proto = await self.stub.ListTools(request_proto, timeout=timeout)
-            except grpc.aio.AioRpcError as e:
-                raise errors.grpc_error_to_mcp_error(e, "Error during ListTools") from e
-            return convert.list_tools_result_proto_to_dict(response_proto)
-
-        if method == "tools/call":
-            request_proto = convert.call_tool_params_dict_to_proto(params_dict)
-            try:
-                response_proto = await self.stub.CallTool(request_proto, timeout=timeout)
-            except grpc.aio.AioRpcError as e:
-                tool_name = params_dict.get("name", "<unknown>")
-                raise errors.grpc_error_to_mcp_error(e, f"Error during CallTool for tool {tool_name}") from e
-            return convert.call_tool_result_proto_to_dict(response_proto)
-
-        if method == "resources/list":
-            request_proto = mcp_messages_pb2.ListResourcesRequest()
-            convert.set_common_meta(request_proto, params_dict)
-            try:
-                response_proto = await self.stub.ListResources(request_proto, timeout=timeout)
-            except grpc.aio.AioRpcError as e:
-                raise errors.grpc_error_to_mcp_error(e, "Error during ListResources") from e
-            return convert.list_resources_result_proto_to_dict(response_proto)
-
-        if method == "resources/templates/list":
-            request_proto = mcp_messages_pb2.ListResourceTemplatesRequest()
-            convert.set_common_meta(request_proto, params_dict)
-            try:
-                response_proto = await self.stub.ListResourceTemplates(request_proto, timeout=timeout)
-            except grpc.aio.AioRpcError as e:
-                raise errors.grpc_error_to_mcp_error(e, "Error during ListResourceTemplates") from e
-            return convert.list_resource_templates_result_proto_to_dict(response_proto)
-
-        if method == "resources/read":
-            request_proto = convert.read_resource_params_dict_to_proto(params_dict)
-            try:
-                response_proto = await self.stub.ReadResource(request_proto, timeout=timeout)
-            except grpc.aio.AioRpcError as e:
-                uri = params_dict.get("uri", "<unknown>")
-                raise errors.grpc_error_to_mcp_error(e, f"Error during ReadResource for {uri}") from e
-            return convert.read_resource_result_proto_to_dict(response_proto)
-
-        raise MCPError(
-            code=mcp_types.METHOD_NOT_FOUND,
-            message=f"Method not found: {method}",
-        )
+        request_proto = binding.params_to_request(params_dict)
+        rpc = getattr(self.stub, binding.rpc)
+        try:
+            response_proto = await rpc(request_proto, timeout=timeout)
+        except grpc.aio.AioRpcError as e:
+            context = binding.error_context(params_dict)
+            raise errors.grpc_error_to_mcp_error(e, f"Error during {binding.rpc}{context}") from e
+        return binding.response_to_result(response_proto)
 
     async def notify(self, method: str, params: Mapping[str, Any] | None, opts: CallOptions | None = None) -> None:
         """Send a notification.
