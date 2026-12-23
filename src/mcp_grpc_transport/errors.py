@@ -30,12 +30,19 @@ MAX_ERROR_DATA_BYTES = 4096
 INTERNAL_ERROR_MESSAGE = "Internal server error"
 INVALID_PARAMS_MESSAGE = "Invalid request parameters"
 
+# The gRPC status is for gRPC tools (logs, metrics, retry policies). The MCP
+# client reads the exact MCP code from trailing metadata.
 MCP_TO_GRPC_CODE_MAP: dict[int, grpc.StatusCode] = {
     mcp_types.PARSE_ERROR: grpc.StatusCode.INVALID_ARGUMENT,
     mcp_types.INVALID_REQUEST: grpc.StatusCode.INVALID_ARGUMENT,
     mcp_types.METHOD_NOT_FOUND: grpc.StatusCode.UNIMPLEMENTED,
     mcp_types.INVALID_PARAMS: grpc.StatusCode.INVALID_ARGUMENT,
     mcp_types.INTERNAL_ERROR: grpc.StatusCode.INTERNAL,
+    mcp_types.HEADER_MISMATCH: grpc.StatusCode.INVALID_ARGUMENT,
+    mcp_types.MISSING_REQUIRED_CLIENT_CAPABILITY: grpc.StatusCode.FAILED_PRECONDITION,
+    mcp_types.UNSUPPORTED_PROTOCOL_VERSION: grpc.StatusCode.UNIMPLEMENTED,
+    mcp_types.REQUEST_TIMEOUT: grpc.StatusCode.DEADLINE_EXCEEDED,
+    mcp_types.CONNECTION_CLOSED: grpc.StatusCode.UNAVAILABLE,
 }
 
 GRPC_TO_MCP_CODE_MAP: dict[grpc.StatusCode, int] = {
