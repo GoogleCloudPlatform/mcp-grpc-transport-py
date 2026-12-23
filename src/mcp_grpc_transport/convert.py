@@ -12,7 +12,7 @@ the SDK produces and accepts (`model_validate(..., by_name=False)`).
 """
 
 import logging
-from typing import Any
+from typing import Any, cast
 
 from google.protobuf import json_format, struct_pb2
 from mcp_grpc_transport_proto import mcp_messages_pb2
@@ -25,9 +25,9 @@ logger = logging.getLogger(__name__)
 def dict_to_struct(d: dict[str, Any] | None) -> struct_pb2.Struct:
     """Convert a dictionary to a Protobuf Struct message.
 
-    NOTE: Protobuf `Struct` stores all numbers as float64. Round-tripping a
-    Python int through Struct yields a float (e.g. 5 → 5.0). Handlers that
-    require strict ints must cast explicitly.
+    NOTE: Protobuf `Struct` stores all numbers as float64. `struct_to_dict`
+    reads an integral value as an int again, but an integer above 2^53 loses
+    precision in the Struct.
     """
     struct = struct_pb2.Struct()
     if d:
@@ -39,10 +39,35 @@ def dict_to_struct(d: dict[str, Any] | None) -> struct_pb2.Struct:
     return struct
 
 
+# The largest magnitude up to which a 64-bit float holds every integer exactly.
+_MAX_EXACT_INT = 2**53
+
+
+def _integral_floats_to_int(value: Any) -> Any:
+    """Return `value` with each integral float replaced by an int, recursively.
+
+    JSON has one number type and `Struct` stores it as a 64-bit float, so the
+    integer 2 comes back as 2.0. Integers are the usual case for arguments
+    such as counts and identifiers, so an integral value reads as an int.
+    """
+    if isinstance(value, float):
+        if value.is_integer() and abs(value) <= _MAX_EXACT_INT:
+            return int(value)
+        return value
+    if isinstance(value, dict):
+        return {key: _integral_floats_to_int(item) for key, item in cast(dict[str, Any], value).items()}
+    if isinstance(value, list):
+        return [_integral_floats_to_int(item) for item in cast(list[Any], value)]
+    return value
+
+
 def struct_to_dict(struct: struct_pb2.Struct) -> dict[str, Any]:
-    """Convert a Protobuf Struct message to a dictionary."""
+    """Convert a Protobuf Struct message to a dictionary.
+
+    Integral numbers read as `int`. See `_integral_floats_to_int`.
+    """
     try:
-        return json_format.MessageToDict(struct)
+        return _integral_floats_to_int(json_format.MessageToDict(struct))
     except json_format.ParseError:
         logger.exception("Failed to convert Struct to dict")
         raise
