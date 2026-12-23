@@ -286,6 +286,27 @@ class IntegrationTest(absltest.TestCase, IsolatedAsyncioTestCase):
         self.assertEqual(request.headers["mcp-protocol-version"], LATEST_MODERN_VERSION)
         self.assertStartsWith(request.peer, "ipv")
 
+    async def test_trace_context_travels_in_meta_and_in_metadata(self):
+        from_metadata = "00-11111111111111111111111111111111-2222222222222222-01"
+        from_meta = "00-33333333333333333333333333333333-4444444444444444-01"
+        seen: list[tuple[object, object]] = []
+
+        async def list_tools(ctx, params):
+            seen.append((ctx.meta.get("traceparent"), ctx.request.headers.get("traceparent")))
+            return mcp_types.ListToolsResult(tools=[])
+
+        server = Server("test-server", on_list_tools=list_tools)
+
+        async with run_server(server, self.address):
+            # A tracing interceptor sets gRPC metadata only: the server copies it to `_meta`.
+            async with grpc_client_session(self.address, metadata=(("traceparent", from_metadata),)) as session:
+                await session.list_tools()
+            # An MCP caller sets `_meta` only: the client copies it to gRPC metadata.
+            async with grpc_client_session(self.address) as session:
+                await session.list_tools(params=mcp_types.PaginatedRequestParams(_meta={"traceparent": from_meta}))
+
+        self.assertEqual(seen, [(from_metadata, from_metadata), (from_meta, from_meta)])
+
     async def test_error_propagation_preserves_mcp_code(self):
         async def list_tools(ctx, params):
             return mcp_types.ListToolsResult(
