@@ -204,6 +204,22 @@ class McpServicer(mcp_pb2_grpc.McpServicer):
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Missing resource URI")
         return await self._handle_rpc(methods.READ_RESOURCE, request, context)
 
+    async def ListPrompts(
+        self,
+        request: mcp_messages_pb2.ListPromptsRequest,
+        context: grpc.aio.ServicerContext,
+    ) -> mcp_messages_pb2.ListPromptsResponse:
+        return await self._handle_rpc(methods.LIST_PROMPTS, request, context)
+
+    async def GetPrompt(
+        self,
+        request: mcp_messages_pb2.GetPromptRequest,
+        context: grpc.aio.ServicerContext,
+    ) -> mcp_messages_pb2.GetPromptResponse:
+        if not request.name:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "Missing prompt name")
+        return await self._handle_rpc(methods.GET_PROMPT, request, context)
+
 
 class GRPCServerDispatcher(Dispatcher[TransportContext]):
     """Server-side gRPC dispatcher."""
