@@ -307,6 +307,35 @@ class IntegrationTest(absltest.TestCase, IsolatedAsyncioTestCase):
 
         self.assertEqual(seen, [(from_metadata, from_metadata), (from_meta, from_meta)])
 
+    async def test_tool_elicits_input_and_the_retry_completes(self):
+        """Multi round-trip with an input: the server asks a question and the retry carries the answer."""
+        question = mcp_types.ElicitRequest(
+            params=mcp_types.ElicitRequestFormParams(
+                message="Who should I greet?",
+                requested_schema={"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
+            )
+        )
+
+        async def call_tool(ctx, params):
+            if not params.input_responses:
+                return mcp_types.InputRequiredResult(input_requests={"who": question})
+            answer = params.input_responses["who"]
+            return mcp_types.CallToolResult(
+                content=[mcp_types.TextContent(type="text", text=f"Hello {answer.content['name']}")]
+            )
+
+        server = Server("test-server", on_list_tools=self._list_no_tools, on_call_tool=call_tool)
+
+        async with run_server(server, self.address):
+            async with grpc_client_session(self.address) as session:
+                interim = await session.call_tool("greet", {}, allow_input_required=True)
+                self.assertIsInstance(interim, mcp_types.InputRequiredResult)
+                self.assertEqual(interim.input_requests["who"].params.message, "Who should I greet?")
+
+                answer = mcp_types.ElicitResult(action="accept", content={"name": "Ada"})
+                final = await session.call_tool("greet", {}, input_responses={"who": answer})
+                self.assertEqual(final.content[0].text, "Hello Ada")
+
     async def test_error_propagation_preserves_mcp_code(self):
         async def list_tools(ctx, params):
             return mcp_types.ListToolsResult(
