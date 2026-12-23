@@ -594,3 +594,91 @@ def get_prompt_result_proto_to_dict(
     if proto.description:
         out["description"] = proto.description
     return out
+
+
+# ============================== Completion ==============================
+
+_REF_RESOURCE = "ref/resource"
+_REF_PROMPT = "ref/prompt"
+
+
+def complete_params_dict_to_proto(
+    params: dict[str, Any],
+) -> mcp_messages_pb2.CompletionRequest:
+    proto = mcp_messages_pb2.CompletionRequest()
+    ref = params.get("ref") or {}
+    ref_type = ref.get("type")
+    if ref_type == _REF_RESOURCE:
+        proto.resource_reference.CopyFrom(mcp_messages_pb2.ResourceReference(uri=str(ref.get("uri", ""))))
+    elif ref_type == _REF_PROMPT:
+        proto.prompt_reference.CopyFrom(
+            mcp_messages_pb2.PromptReference(name=ref.get("name", ""), title=ref.get("title") or "")
+        )
+    else:
+        raise ValueError(f"Unsupported completion reference type: {ref_type!r}")
+
+    argument = params.get("argument") or {}
+    proto.argument.CopyFrom(
+        mcp_messages_pb2.CompletionRequest.Argument(name=argument.get("name", ""), value=argument.get("value", ""))
+    )
+    context = params.get("context")
+    # Preserve presence: an absent `context` stays absent.
+    if context is not None:
+        proto.context.CopyFrom(mcp_messages_pb2.CompletionRequest.Context(arguments=context.get("arguments") or {}))
+    set_common_meta(proto, params)
+    return proto
+
+
+def complete_request_proto_to_params_dict(
+    request: mcp_messages_pb2.CompletionRequest,
+) -> dict[str, Any]:
+    ref: dict[str, Any]
+    if request.HasField("resource_reference"):
+        ref = {"type": _REF_RESOURCE, "uri": request.resource_reference.uri}
+    elif request.HasField("prompt_reference"):
+        ref = {"type": _REF_PROMPT, "name": request.prompt_reference.name}
+        if request.prompt_reference.title:
+            ref["title"] = request.prompt_reference.title
+    else:
+        raise ValueError("CompletionRequest has no reference set")
+
+    result: dict[str, Any] = {
+        "ref": ref,
+        "argument": {"name": request.argument.name, "value": request.argument.value},
+    }
+    if request.HasField("context"):
+        context: dict[str, Any] = {}
+        if request.context.arguments:
+            context["arguments"] = dict(request.context.arguments)
+        result["context"] = context
+    meta = extract_meta(request)
+    if meta is not None:
+        result["_meta"] = meta
+    return result
+
+
+def complete_result_dict_to_proto(
+    result: dict[str, Any],
+) -> mcp_messages_pb2.CompletionResponse:
+    completion = result.get("completion") or {}
+    proto = mcp_messages_pb2.CompletionResponse(
+        common=_empty_response_common(),
+        values=completion.get("values") or [],
+        has_more=bool(completion.get("hasMore", False)),
+    )
+    total = completion.get("total")
+    # `total_matches` has presence, so a total of 0 is different from no total.
+    if total is not None:
+        proto.total_matches = total
+    return proto
+
+
+def complete_result_proto_to_dict(
+    proto: mcp_messages_pb2.CompletionResponse,
+) -> dict[str, Any]:
+    completion: dict[str, Any] = {"values": list(proto.values)}
+    if proto.HasField("total_matches"):
+        completion["total"] = proto.total_matches
+    if proto.has_more:
+        completion["hasMore"] = True
+    return {"completion": completion}
