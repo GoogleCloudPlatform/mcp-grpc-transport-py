@@ -1,7 +1,9 @@
 """Simple MCP gRPC Client example showcasing Resource usage."""
 
 import asyncio
+
 from mcp.client.session import ClientSession
+
 from mcp_grpc_transport import GRPCClientDispatcher
 
 

@@ -5,17 +5,16 @@ from contextlib import asynccontextmanager
 from typing import Any
 from unittest import IsolatedAsyncioTestCase
 
+from absl.testing import absltest
 import anyio
 import grpc
-from absl.testing import absltest
 from mcp.shared.dispatcher import OnNotify, OnRequest
 from mcp.shared.exceptions import MCPError, NoBackChannelError
 import mcp.types as mcp_types
+from mcp_grpc_transport_proto import mcp_pb2_grpc
 
 from mcp_grpc_transport import GRPCClientDispatcher
 from mcp_grpc_transport.server import GRPCServerDispatcher, McpServicer
-from mcp_grpc_transport_proto import mcp_pb2_grpc
-
 from tests.helpers import find_free_port
 
 
