@@ -5,9 +5,7 @@ import asyncio
 from mcp_grpc_transport import grpc_client_session
 
 
-async def main():
-    address = "localhost:50052"
-
+async def main(address: str = "localhost:50052") -> None:
     print(f"Connecting to MCP gRPC Resource Server at {address}...")
     # The session uses the newest MCP protocol version. It needs no initialize handshake.
     async with grpc_client_session(address) as session:
