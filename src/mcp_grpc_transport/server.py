@@ -103,7 +103,7 @@ class GRPCDispatchContext(DispatchContext[TransportContext]):
     ) -> dict[str, Any]:
         raise NoBackChannelError(method)
 
-    async def notify(self, method: str, params: Mapping[str, Any] | None) -> None:
+    async def notify(self, method: str, params: Mapping[str, Any] | None, opts: CallOptions | None = None) -> None:
         # Server-to-client notifications are not supported on stateless unary gRPC.
         raise NoBackChannelError(method)
 
@@ -272,7 +272,7 @@ class GRPCServerDispatcher(Dispatcher[TransportContext]):
     ) -> dict[str, Any]:
         raise NoBackChannelError(method)
 
-    async def notify(self, method: str, params: Mapping[str, Any] | None) -> None:
+    async def notify(self, method: str, params: Mapping[str, Any] | None, opts: CallOptions | None = None) -> None:
         # Stateless unary gRPC cannot push notifications to the client.
         raise NoBackChannelError(method)
 

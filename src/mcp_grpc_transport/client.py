@@ -177,7 +177,7 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
             message=f"Method not found: {method}",
         )
 
-    async def notify(self, method: str, params: Mapping[str, Any] | None) -> None:
+    async def notify(self, method: str, params: Mapping[str, Any] | None, opts: CallOptions | None = None) -> None:
         """Send a notification.
 
         Unary gRPC has no backchannel; notifications are not supported.

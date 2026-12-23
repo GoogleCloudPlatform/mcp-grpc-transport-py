@@ -137,7 +137,10 @@ class DispatcherConformanceTest(absltest.TestCase, IsolatedAsyncioTestCase):
             await self.client_dispatcher.send_raw_request("tools/list", {})
 
     async def test_client_notify_always_raises(self):
-        """Unary gRPC has no backchannel; the dispatcher rejects every notify."""
+        """Unary gRPC has no backchannel; the dispatcher rejects every notify.
+
+        The calls pass `opts` positionally, as `ClientSession` does.
+        """
 
         async def on_request(ctx, m, p):
             return {}
@@ -150,9 +153,9 @@ class DispatcherConformanceTest(absltest.TestCase, IsolatedAsyncioTestCase):
             server_on_request=on_request, server_on_notify=on_notify,
         ):
             with self.assertRaises(NoBackChannelError):
-                await self.client_dispatcher.notify("notifications/initialized", {})
+                await self.client_dispatcher.notify("notifications/initialized", {}, {})
             with self.assertRaises(NoBackChannelError):
-                await self.client_dispatcher.notify("notifications/roots/list_changed", {})
+                await self.client_dispatcher.notify("notifications/roots/list_changed", {}, {})
 
     async def test_send_raw_request_timeout(self):
         async def on_request(ctx, method, params):
@@ -218,7 +221,7 @@ class DispatcherConformanceTest(absltest.TestCase, IsolatedAsyncioTestCase):
 
         async def on_request(ctx, method, params):
             with self.assertRaises(NoBackChannelError):
-                await ctx.notify("notifications/progress", {})
+                await ctx.notify("notifications/progress", {}, {})
             return {"tools": []}
 
         async def on_notify(ctx, m, p):
@@ -233,7 +236,7 @@ class DispatcherConformanceTest(absltest.TestCase, IsolatedAsyncioTestCase):
     async def test_server_dispatcher_notify_raises_no_backchannel(self):
         """The dispatcher-level notify path also rejects backchannel attempts."""
         with self.assertRaises(NoBackChannelError):
-            await self.server_dispatcher.notify("notifications/progress", {})
+            await self.server_dispatcher.notify("notifications/progress", {}, {})
 
 
 class ClientConstructionTest(absltest.TestCase):
