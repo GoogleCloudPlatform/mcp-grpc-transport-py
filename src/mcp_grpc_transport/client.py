@@ -1,6 +1,6 @@
 """Client-side gRPC transport for MCP."""
 
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 import logging
 from typing import Any
@@ -32,6 +32,9 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
         credentials: grpc.ChannelCredentials | None = None,
         options: list[tuple[str, int | str]] | None = None,
         default_timeout: float | None = None,
+        metadata: Sequence[tuple[str, str | bytes]] | None = None,
+        wait_for_ready: bool | None = None,
+        compression: grpc.Compression | None = None,
     ):
         """Initialize the client dispatcher.
 
@@ -49,10 +52,18 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
             options: Channel options forwarded to `grpc.aio.{insecure,secure}_channel`.
             default_timeout: Fallback per-call timeout (seconds) used when a
                 request does not supply one via `CallOptions`.
+            metadata: gRPC metadata for every call, for example an
+                `authorization` entry. Keys must be lowercase.
+            wait_for_ready: When true, a call waits for the channel to
+                connect and does not fail immediately.
+            compression: Compression for every call.
         """
         self.address = address
         self.external_channel = channel is not None
         self.default_timeout = default_timeout
+        self.metadata: tuple[tuple[str, str | bytes], ...] = tuple(metadata or ())
+        self.wait_for_ready = wait_for_ready
+        self.compression = compression
 
         if channel is not None:
             self.channel = channel
@@ -103,6 +114,25 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
                 return t
         return self.default_timeout
 
+    def _call_metadata(self, opts: CallOptions | None) -> tuple[tuple[str, str | bytes], ...]:
+        """Return the gRPC metadata for one call.
+
+        The fixed entries come first. Then come the transport headers that
+        the SDK attached to the request: the protocol version, the method,
+        and the name of the tool, prompt, or resource. HTTP transports send
+        them as HTTP headers; here they travel as gRPC metadata, so a proxy
+        or an interceptor can read them without the message body.
+        """
+        entries = list(self.metadata)
+        headers = opts.get("headers", {}) if opts is not None else {}
+        for name, value in headers.items():
+            # gRPC accepts only lowercase keys and printable ASCII text values.
+            if value.isascii() and value.isprintable():
+                entries.append((name.lower(), value))
+            else:
+                logger.debug("Not sending header %s as gRPC metadata: the value is not printable ASCII", name)
+        return tuple(entries)
+
     async def send_raw_request(
         self,
         method: str,
@@ -137,7 +167,13 @@ class GRPCClientDispatcher(Dispatcher[TransportContext]):
         request_proto = binding.params_to_request(params_dict)
         rpc = getattr(self.stub, binding.rpc)
         try:
-            response_proto = await rpc(request_proto, timeout=timeout)
+            response_proto = await rpc(
+                request_proto,
+                timeout=timeout,
+                metadata=self._call_metadata(opts),
+                wait_for_ready=self.wait_for_ready,
+                compression=self.compression,
+            )
         except grpc.aio.AioRpcError as e:
             context = binding.error_context(params_dict)
             raise errors.grpc_error_to_mcp_error(e, f"Error during {binding.rpc}{context}") from e
@@ -199,6 +235,9 @@ async def grpc_client_session(
     credentials: grpc.ChannelCredentials | None = None,
     options: list[tuple[str, int | str]] | None = None,
     default_timeout: float | None = None,
+    metadata: Sequence[tuple[str, str | bytes]] | None = None,
+    wait_for_ready: bool | None = None,
+    compression: grpc.Compression | None = None,
     server_capabilities: mcp_types.ServerCapabilities | None = None,
     instructions: str | None = None,
     **session_kwargs: Any,
@@ -215,6 +254,10 @@ async def grpc_client_session(
         credentials: Channel credentials for a secure connection.
         options: gRPC channel options.
         default_timeout: Timeout in seconds for requests that set none.
+        metadata: gRPC metadata for every call, for example an
+            `authorization` entry. Keys must be lowercase.
+        wait_for_ready: When true, a call waits for the channel to connect.
+        compression: Compression for every call.
         server_capabilities: See `adopt_modern_protocol`.
         instructions: See `adopt_modern_protocol`.
         **session_kwargs: Other `ClientSession` arguments, for example
@@ -226,6 +269,9 @@ async def grpc_client_session(
         credentials=credentials,
         options=options,
         default_timeout=default_timeout,
+        metadata=metadata,
+        wait_for_ready=wait_for_ready,
+        compression=compression,
     )
     async with ClientSession(dispatcher=dispatcher, **session_kwargs) as session:
         adopt_modern_protocol(session, server_capabilities=server_capabilities, instructions=instructions)
