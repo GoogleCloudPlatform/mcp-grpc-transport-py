@@ -10,13 +10,13 @@ This library replaces the default JSON-RPC-over-streams transport with a high-pe
 ## Dependencies
 
 This package requires the following core dependencies:
-*   **`mcp` (Model Context Protocol Python SDK):** Pinned to version `2.1.1`.
+*   **`mcp` (Model Context Protocol Python SDK):** Pinned to version `2.3.0`.
 *   **`grpcio`:** Required for asynchronous gRPC client and server communications (`grpcio>=1.83.1`).
 *   **`mcp-grpc-transport-proto`:** Generated Protobuf message and service contracts.
 
 ## Features
 
-*   **Pydantic Integration:** Automatically integrates with the Python SDK V2 Pydantic models, converting snake_case attributes to generated Protobuf messages.
+*   **SDK Integration:** Connects to the SDK `ClientSession`, `MCPServer`, and `Server` through the SDK dispatcher interface. The SDK validates all requests and results.
 *   **Dual Server Support:** Works with both the high-level `MCPServer` (via decorators like `@mcp.tool()`) and the low-level `Server` API.
 *   **Managed & Unmanaged Lifecycles:** Allows embedding the gRPC server inside your existing gRPC application (unmanaged mode) or running it standalone (managed mode).
 
